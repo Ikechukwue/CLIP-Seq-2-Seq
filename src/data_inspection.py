@@ -5,7 +5,7 @@ from torch.utils.data import Dataset, DataLoader
 from torchvision import transforms
 from PIL import Image
 
-file_path = '/data/langer/LAION/laion/dragon.parquet'
+file_path = '/data/langer/LAION/laion/bear.parquet' 
 
 df = pd.read_parquet(file_path)
 print(df.head())
