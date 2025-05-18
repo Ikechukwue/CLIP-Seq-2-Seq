@@ -1,18 +1,28 @@
 import pandas as pd
 import os
 import torch
+import torchvision.transforms as transforms
 from torch.utils.data import Dataset, DataLoader
-from torchvision import transforms
 from PIL import Image
+import sys
+sys.path.append("/home/proj25gr4/CLIP")
+import clip
+from packaging import version
 
 class OurDataset(Dataset):
 
     def __init__(self, dataframe, image_dir, ):
         self.dataframe = dataframe.copy()   # dataframe will only be changed in this class, not global
         self.image_dir = image_dir
+
+        self.transform = self.transforming()
+        
+        self.tokenizer = clip.simple_tokenizer.SimpleTokenizer()
+
         self.lookup_table = self.build_lookup_table()
         self.clean()
         self.drop_missing_images()
+
 
     def build_lookup_table(self):
         extensions = ['.jpg', '.png', '.jpeg', '.avif']
@@ -44,29 +54,29 @@ class OurDataset(Dataset):
         extensions = ['.jpg', '.png', '.jpeg', '.avif']
         removed = 0
 
-    for _, row in self.dataframe.iterrows():
-        sample_id = row['sample_id']
-        image_path = None
+        for _, row in self.dataframe.iterrows():
+            sample_id = row['sample_id']
+            image_path = None
 
-        for ext in extensions:
-            potential_path = os.path.join(self.image_dir, f"{sample_id}{ext}")
-            if os.path.exists(potential_path):
-                image_path = potential_path
-                break
+            for ext in extensions:
+                potential_path = os.path.join(self.image_dir, f"{sample_id}{ext}")
+                if os.path.exists(potential_path):
+                    image_path = potential_path
+                    break
 
-        if image_path is None:
-            removed += 1
-            continue
+            if image_path is None:
+                removed += 1
+                continue
 
-        try:
-            with Image.open(image_path) as img:
-                img.verify()  # Verify that the image is not corrupted
-                valid_rows.append(row)
-        except (OSError, IOError):
-            removed += 1
-            continue
+            try:
+                with Image.open(image_path) as img:
+                    img.verify()  # Verify that the image is not corrupted
+                    valid_rows.append(row)
+            except (OSError, IOError):
+                removed += 1
+                continue
 
-    self.dataframe = pd.DataFrame(valid_rows)   # overwrite old dataframe with new dataframe
+        self.dataframe = pd.DataFrame(valid_rows)   # overwrite old dataframe with new dataframe
 
 
 
@@ -85,9 +95,81 @@ class OurDataset(Dataset):
         self.lookup_table = updated_lookup
 
 
-# missing:
-# __len__()
-#__getitem__()
-#collate
-#transorm
-#tokenize
+    def __len__(self):  # length of dataframe
+        return len(self.dataframe)
+
+
+    def __getitem__(self, idx):  # load picture - caption pair
+        row = self.dataframe.iloc[idx]
+        sample_id = row['sample_id']
+        caption = row['caption']
+        path = self.lookup_table.get(sample_id)
+
+        if path is None:
+            return None
+
+        try:
+            image = Image.open(path).convert("RGB") # convert to same color space
+        except (OSError, IOError):
+            return None
+
+        if self.transform:
+            image = self.transform(image)
+
+        tokens = self.tokenize(caption)
+
+        return image, tokens, sample_id
+
+
+    def transforming(self):
+        return transforms.Compose([
+            transforms.Resize(256),    #shorter side is 256, longer side of the image is proportional --> no distortion
+            transforms.CenterCrop(224), # first resize then crop --> no distortion
+            transforms.ToTensor(),    # image format changed from Heigt x Width x Channels to C x H x W and scaling pixel values from 0-255 to 0-1
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]) # Mittelwert (Helligkeit Pixel der Kanäle RGB) und Standardabweichung (Variation der Pixelwerte)
+        ])
+
+    def tokenize(self, texts, context_length= 77, truncate = True):   # context length = max number of tokens for one caption (Number from CLIP); truncate = cut them off after > 77 tokens
+        
+        if isinstance(texts, str): 
+                texts = [texts] # list of captions
+
+        sot_token = self.tokenizer.encoder["<|startoftext|>"]   # get first token/sot from CLIP tokenizer
+        eot_token = self.tokenizer.encoder["<|endoftext|>"] # last token
+
+        all_tokens = [[sot_token] + self.tokenizer.encode(text) + [eot_token] for text in texts] # convert text into list of token-IDs
+
+        if version.parse(torch.__version__) < version.parse("1.8.0"):   # check Torch Version
+            result = torch.zeros(len(all_tokens), context_length, dtype=torch.long) # tensor full of 0s, same length (77) for all tokens
+        else:
+            result = torch.zeros(len(all_tokens), context_length, dtype=torch.int)
+
+        for i, tokens in enumerate(all_tokens): # insert tokens and if necessary cut them off
+            if len(tokens) > context_length:
+                if truncate:    # if truncate = True
+                    tokens = tokens[:context_length]    # cut off if too long
+                    tokens[-1] = eot_token  # end token as the last one
+                else:
+                    raise RuntimeError(f"Input {texts[i]} is too long for context length {context_length}")
+            result[i, :len(tokens)] = torch.tensor(tokens)  # fill 0 tensor with tokens (Padding)
+
+        return result
+
+
+####################### Testblock ###########################
+if __name__ == "__main__":
+    import pandas as pd
+
+    df = pd.read_parquet("/data/langer/LAION/laion/bear.parquet")
+
+    df = df[df['caption'].str.contains("bear", case=False)] # only captions containing bear
+
+    dataset = OurDataset(df, "/data/langer/LAION/laion/images")
+
+    sample = dataset[0] # first image and token
+    if sample is not None:
+        image, tokens, sample_id = sample
+        print("Image shape:", image.shape)
+        print("Tokens:", tokens)
+    else:
+        print("Kein gültiges Sample gefunden.")
