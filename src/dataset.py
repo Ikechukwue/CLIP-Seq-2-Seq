@@ -9,7 +9,8 @@ sys.path.append("/home/proj25gr4/CLIP")
 import clip
 from packaging import version
 
-class OurDataset(Dataset):
+
+class CustomDataset(Dataset):
 
     def __init__(self, dataframe, image_dir, ):
         self.dataframe = dataframe.copy()   # dataframe will only be changed in this class, not global
@@ -126,7 +127,7 @@ class OurDataset(Dataset):
             transforms.Resize(256),    #shorter side is 256, longer side of the image is proportional --> no distortion
             transforms.CenterCrop(224), # first resize then crop --> no distortion
             transforms.ToTensor(),    # image format changed from Heigt x Width x Channels to C x H x W and scaling pixel values from 0-255 to 0-1
-            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]) # Mittelwert (Helligkeit Pixel der Kanäle RGB) und Standardabweichung (Variation der Pixelwerte)
+            transforms.Normalize(mean=[0.6221, 0.5887, 0.5522], std=[0.3104, 0.3118, 0.3286]) # Mittelwert (Helligkeit Pixel der Kanäle RGB) und Standardabweichung (Variation der Pixelwerte)
         ])
 
     def tokenize(self, texts, context_length= 77, truncate = True):   # context length = max number of tokens for one caption (Number from CLIP); truncate = cut them off after > 77 tokens
@@ -155,8 +156,7 @@ class OurDataset(Dataset):
 
         return result
 
-
-####################### Testblock ###########################
+###################### Testblock ###########################
 if __name__ == "__main__":
     import pandas as pd
 
@@ -164,7 +164,7 @@ if __name__ == "__main__":
 
     df = df[df['caption'].str.contains("bear", case=False)] # only captions containing bear
 
-    dataset = OurDataset(df, "/data/langer/LAION/laion/images")
+    dataset = CustomDataset(df, "/data/langer/LAION/laion/images")
 
     sample = dataset[0] # first image and token
     if sample is not None:
