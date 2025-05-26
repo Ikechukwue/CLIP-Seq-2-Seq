@@ -5,9 +5,11 @@ import torchvision.transforms as transforms
 from torch.utils.data import Dataset, DataLoader
 from PIL import Image
 import sys
-sys.path.append("/home/proj25gr4/CLIP")
 import clip
+sys.path.append("/home/proj25gr4/CLIP")
 from packaging import version
+from clip.simple_tokenizer import SimpleTokenizer
+
 
 
 class CustomDataset(Dataset):
@@ -18,7 +20,7 @@ class CustomDataset(Dataset):
 
         self.transform = self.transforming()
         
-        self.tokenizer = clip.simple_tokenizer.SimpleTokenizer()
+        self.tokenizer = self.tokenizer = SimpleTokenizer()
 
         self.lookup_table = self.build_lookup_table()
         self.clean()
@@ -117,7 +119,7 @@ class CustomDataset(Dataset):
         if self.transform:
             image = self.transform(image)
 
-        tokens = self.tokenize(caption)
+        tokens = self.tokenize(caption)[0]
 
         return image, tokens, sample_id
 
