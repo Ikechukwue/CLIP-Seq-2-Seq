@@ -9,6 +9,8 @@ import clip
 sys.path.append("/home/proj25gr4/CLIP")
 from packaging import version
 from clip.simple_tokenizer import SimpleTokenizer
+import matplotlib.pyplot as plt
+import numpy as np
 
 
 
@@ -20,7 +22,7 @@ class CustomDataset(Dataset):
 
         self.transform = self.transforming()
         
-        self.tokenizer = self.tokenizer = SimpleTokenizer()
+        self.tokenizer = SimpleTokenizer()
 
         self.lookup_table = self.build_lookup_table()
         self.clean()
@@ -52,7 +54,7 @@ class CustomDataset(Dataset):
 
 
 
-    def clean(self):    # clean dataframe
+    def clean(self, max_tokens=150):    # clean dataframe
         valid_rows = []
         extensions = ['.jpg', '.png', '.jpeg', '.avif']
         removed = 0
@@ -61,6 +63,7 @@ class CustomDataset(Dataset):
             sample_id = row['sample_id']
             image_path = None
 
+            # check path
             for ext in extensions:
                 potential_path = os.path.join(self.image_dir, f"{sample_id}{ext}")
                 if os.path.exists(potential_path):
@@ -70,17 +73,27 @@ class CustomDataset(Dataset):
             if image_path is None:
                 removed += 1
                 continue
-
+            
+            # validate picture
             try:
                 with Image.open(image_path) as img:
                     img.verify()  # Verify that the image is not corrupted
-                    valid_rows.append(row)
             except (OSError, IOError):
                 removed += 1
                 continue
 
+            # check length of caption and cut if needed
+            caption = row['caption']
+            if len(self.tokenizer.encode(caption)) > max_tokens:
+                    removed += 1
+                    continue
+            
+            valid_rows.append(row)
+
         self.dataframe = pd.DataFrame(valid_rows)   # overwrite old dataframe with new dataframe
 
+        print(f"Cleaned dataset: removed {removed} samples with invalid images or too-long captions.")
+        print(f"Remaining samples: {len(valid_rows)}")
 
 
     def drop_missing_images(self):  # clean look up table, remove duplicates
@@ -131,8 +144,10 @@ class CustomDataset(Dataset):
             transforms.ToTensor(),    # image format changed from Heigt x Width x Channels to C x H x W and scaling pixel values from 0-255 to 0-1
             transforms.Normalize(mean=[0.6221, 0.5887, 0.5522], std=[0.3104, 0.3118, 0.3286]) # Mittelwert (Helligkeit Pixel der Kanäle RGB) und Standardabweichung (Variation der Pixelwerte)
         ])
+    
 
-    def tokenize(self, texts, context_length= 77, truncate = True):   # context length = max number of tokens for one caption (Number from CLIP); truncate = cut them off after > 77 tokens
+        
+    def tokenize(self, texts, context_length= 36, truncate = True):   # context length = max number of tokens for one caption (Number from CLIP); truncate = cut them off after > 77 tokens
         
         if isinstance(texts, str): 
                 texts = [texts] # list of captions
@@ -158,6 +173,33 @@ class CustomDataset(Dataset):
 
         return result
 
+
+    def analyze_token_length(self, percentile = 90):
+        token_lengths = [len(self.tokenizer.encode(caption)) for caption in self.dataframe['caption']]
+        if not token_lengths:
+            print("No valid token lengths found")
+            return
+        
+        data = sorted(token_lengths)
+        n = len(data)
+
+        if n % 2 != 0:
+            median_len = data[n // 2]
+        else:        
+            median_len = (data[(n // 2) - 1] + data[n // 2]) / 2
+        
+        recommended_len = int(np.percentile(data, percentile)) # Ziel: 90 % der tokens komplett abbilden
+
+        max_len = max(data)
+
+        max_index = token_lengths.index(max_len)
+        caption_with_max_len = self.dataframe.iloc[max_index]['caption']
+
+        print(f"Max token length: {max_len}")
+        print(f"Median token length: {median_len}")
+        print(f"Recommended context_length for {percentile}th percentile: {recommended_len}")
+        print(f"Caption mit max Länge:\n{caption_with_max_len[:300]}...")
+
 ###################### Testblock ###########################
 if __name__ == "__main__":
     import pandas as pd
@@ -168,10 +210,12 @@ if __name__ == "__main__":
 
     dataset = CustomDataset(df, "/data/langer/LAION/laion/images")
 
-    sample = dataset[0] # first image and token
-    if sample is not None:
-        image, tokens, sample_id = sample
-        print("Image shape:", image.shape)
-        print("Tokens:", tokens)
-    else:
-        print("Kein gültiges Sample gefunden.")
+#    sample = dataset[0] # first image and token
+#    if sample is not None:
+#        image, tokens, sample_id = sample
+#        print("Image shape:", image.shape)
+#        print("Tokens:", tokens)
+#    else:
+#        print("Kein gültiges Sample gefunden.")
+
+recommended_len = dataset.analyze_token_length(percentile=90)
