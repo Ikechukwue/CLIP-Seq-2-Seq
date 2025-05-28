@@ -147,7 +147,7 @@ class CustomDataset(Dataset):
     
 
         
-    def tokenize(self, texts, context_length= 36, truncate = True):   # context length = max number of tokens for one caption (Number from CLIP); truncate = cut them off after > 77 tokens
+    def tokenize(self, texts, context_length= 77, truncate = True):   # context length = max number of tokens for one caption (Number from CLIP); truncate = cut them off after > 77 tokens
         
         if isinstance(texts, str): 
                 texts = [texts] # list of captions
@@ -174,31 +174,31 @@ class CustomDataset(Dataset):
         return result
 
 
-    def analyze_token_length(self, percentile = 90):
-        token_lengths = [len(self.tokenizer.encode(caption)) for caption in self.dataframe['caption']]
-        if not token_lengths:
-            print("No valid token lengths found")
-            return
+#    def analyze_token_length(self, percentile = 90):
+#        token_lengths = [len(self.tokenizer.encode(caption)) for caption in self.dataframe['caption']]
+#        if not token_lengths:
+#            print("No valid token lengths found")
+#            return
+#        
+#        data = sorted(token_lengths)
+#        n = len(data)
+
+#        if n % 2 != 0:
+#            median_len = data[n // 2]
+#        else:        
+#            median_len = (data[(n // 2) - 1] + data[n // 2]) / 2
         
-        data = sorted(token_lengths)
-        n = len(data)
+#        recommended_len = int(np.percentile(data, percentile)) # Ziel: 90 % der tokens komplett abbilden
 
-        if n % 2 != 0:
-            median_len = data[n // 2]
-        else:        
-            median_len = (data[(n // 2) - 1] + data[n // 2]) / 2
-        
-        recommended_len = int(np.percentile(data, percentile)) # Ziel: 90 % der tokens komplett abbilden
+ #       max_len = max(data)
 
-        max_len = max(data)
+ #       max_index = token_lengths.index(max_len)
+#        caption_with_max_len = self.dataframe.iloc[max_index]['caption']
 
-        max_index = token_lengths.index(max_len)
-        caption_with_max_len = self.dataframe.iloc[max_index]['caption']
-
-        print(f"Max token length: {max_len}")
-        print(f"Median token length: {median_len}")
-        print(f"Recommended context_length for {percentile}th percentile: {recommended_len}")
-        print(f"Caption mit max Länge:\n{caption_with_max_len[:300]}...")
+ #       print(f"Max token length: {max_len}")
+#        print(f"Median token length: {median_len}")
+#        print(f"Recommended context_length for {percentile}th percentile: {recommended_len}")
+#        print(f"Caption mit max Länge:\n{caption_with_max_len[:300]}...")
 
 ###################### Testblock ###########################
 if __name__ == "__main__":
@@ -218,4 +218,4 @@ if __name__ == "__main__":
 #    else:
 #        print("Kein gültiges Sample gefunden.")
 
-recommended_len = dataset.analyze_token_length(percentile=90)
+#recommended_len = dataset.analyze_token_length(percentile=90)

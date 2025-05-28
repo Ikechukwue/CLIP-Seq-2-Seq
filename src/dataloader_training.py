@@ -1,10 +1,12 @@
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, default_collate
 from dataset import CustomDataset
 import pandas as pd
 import torch
 import sys
 import os
-
+from tqdm import tqdm
+import warnings
+warnings.filterwarnings("ignore", message="Palette images with Transparency expressed in bytes should be converted to RGBA images")
 # Make CLIP available
 sys.path.append("/home/proj25gr4/CLIP")
 import clip
@@ -24,11 +26,11 @@ def custom_collate(batch):
     batch = [item for item in batch if item is not None]
     if len(batch) == 0:
         return None
-    return torch.utils.data.dataloader.default_collate(batch)
+    return default_collate(batch)
 
 dataloader = DataLoader(
     dataset,
-    batch_size=8,  # smaller batch for clearer output
+    batch_size=64, #TODO meeeehr
     shuffle=True,
     num_workers=4,
     drop_last=True,
@@ -38,7 +40,7 @@ dataloader = DataLoader(
 # initalise CLIP-Model (TODO ggf Werte anpassen)
 device = "cuda" if torch.cuda.is_available() else "cpu"
 #device = "cpu"
-print(device)
+#print(device)
 model = CLIP(
     embed_dim=512,
     image_resolution=224,
@@ -54,14 +56,14 @@ model = CLIP(
 
 optimizer = torch.optim.AdamW(model.parameters(), lr=5e-6, weight_decay=0.2)
 
-print("Start Training")
-epochs = 10
+print("Start Training\n")
+epochs = 1
 
 for epoch in range(epochs):
     model.train()
     loss_sum = 0.0
 
-    for batch_idx, batch in enumerate(dataloader):
+    for batch_idx, batch in enumerate(tqdm(dataloader, desc=f"Epoch {epoch+1}/{epochs}", unit="batch")):
         if batch is None:
             continue
         images, tokens, ids = batch
@@ -93,28 +95,15 @@ for epoch in range(epochs):
 
         loss_sum += loss.item()
 
-        # print ouputs for inspection (first batch only)
-        if batch_idx == 0:
-            print("✔️ Embedding successful!\n")
-            print("Batch size:", len(ids))
-            for i in range(min(5, len(ids))):  # print first 5 examples
-                print(f"Sample ID: {ids[i]}")
-                print(f"Caption: {df[df['sample_id'] == ids[i]]['caption'].values[0]}")
-                print(f"Image feature (first 5 dims): {image_features[i][:5].cpu().detach().numpy()}")
-                print(f"Text  feature (first 5 dims): {text_features[i][:5].cpu().detach().numpy()}")
-                print("———")
-
-            similarity = (image_features @ text_features.T).cpu().detach().numpy()
-            print("\nCosine similarity matrix (image vs text features):")
-            print(similarity[:5, :5])  # show 5x5 matrix
+        
 
     mean_loss = loss_sum / len(dataloader)
-    print(f"Epoch {epoch+1}/{epochs} - Loss: {mean_loss:.4f}")
+    print(f"Current Loss: {mean_loss:.4f}")
 
-print("Training abgeschlossen!")
+print("\nTraining abgeschlossen!")
 
 # Save trained Model
-torch.save(model.state_dict(), "./models/clip_trained.pth")
+torch.save(model.state_dict(), "./models/clip_trained.pth") #TODO absoluter Pfad
 print("Modell gespeichert als clip_trained.pth")
 
 # Create Embeddings
