@@ -3,17 +3,17 @@ from dataset import CustomDataset
 import pandas as pd
 import torch
 import sys
-import os
 import numpy as np
+if not hasattr(np, 'bool8'):
+    np.bool8 = np.bool_
 from tqdm import tqdm
 import warnings
 warnings.filterwarnings("ignore", message="Palette images with Transparency expressed in bytes should be converted to RGBA images")
-# Make CLIP available
 sys.path.append("/home/proj25gr4/CLIP")
-import clip
 from clip.model import CLIP
 from torch.utils.tensorboard import SummaryWriter
-writer = SummaryWriter(log_dir="./runs/clip_captioning")
+from early_stopping import EarlyStopper
+
 
 
 # Load and filter data
@@ -21,7 +21,7 @@ df = pd.read_parquet("/data/langer/LAION/laion/bear.parquet")
 df = df[df['caption'].str.contains("bear", case=False)]
 
 # create small subset for testing TODO auskommentieren, wenn fertig!
-#df = df.sample(n=250, random_state=42)
+df = df.sample(n=250, random_state=42)
 
 # Prepare dataset and dataloader
 dataset = CustomDataset(df, "/data/langer/LAION/laion/images")
@@ -59,13 +59,16 @@ model = CLIP(
 ).to(device)
 
 optimizer = torch.optim.AdamW(model.parameters(), lr=5e-6, weight_decay=0.2)
+stopper = EarlyStopper(patience=5, threshold=0.01, mode='max')
+writer = SummaryWriter(log_dir="./runs/clip_captioning")
 
 print("Start Training\n")
-epochs = 50
+epochs = 100
 
 for epoch in range(epochs):
     model.train()
     loss_sum = 0.0
+    cosine_sim_sum = 0.0
 
     total_correct_i2t = 0
     total_correct_t2i = 0
@@ -88,7 +91,11 @@ for epoch in range(epochs):
 
         # Cosine similarities
         logits_per_image = image_features @ text_features.t()
+        cosine_sim_diag = torch.diag(logits_per_image)
+        mean_cosine_sim = cosine_sim_diag.mean().item()
+        cosine_sim_sum += mean_cosine_sim
         logits_per_text = logits_per_image.t()
+
 
         # Contrastive loss
         labels = torch.arange(images.size(0), device=device)
@@ -110,19 +117,27 @@ for epoch in range(epochs):
             total_correct_t2i += (preds_t2i == labels).sum().item()
             total_samples += images.size(0)
 
+    mean_cosine_sim_epoch = cosine_sim_sum / len(dataloader)
     mean_loss = loss_sum / len(dataloader)
     epoch_recall_i2t = total_correct_i2t / total_samples
     epoch_recall_t2i = total_correct_t2i / total_samples
 
-    print(f"Epoch {epoch+1}/{epochs} - Loss: {mean_loss:.4f}")
+    print(f"Epoch {epoch+1}/{epochs} - Cosine Similarity: {mean_cosine_sim_epoch:.4f} - Loss: {mean_loss:.4f}")
     print(f"Recall@1 I→T: {epoch_recall_i2t*100:.2f}% | T→I: {epoch_recall_t2i*100:.2f}%\n")
 
-print("\nTraining abgeschlossen!")
-          
+    stopper.step(mean_cosine_sim_epoch)
 
-# Save trained Model
-torch.save(model.state_dict(), "./models/clip_trained.pth") #TODO absoluter Pfad
-print("Modell gespeichert als clip_trained.pth")
+    # save model checkpoint if loss is lower than previous best
+    if stopper.is_best():
+        torch.save(model.state_dict(), "./models/clip_trained.pth") #TODO absoluter Pfad
+        print(f"New best model saved at epoch {epoch+1}")
+
+    # early stopping?
+    if stopper.early_stop:
+        print(f"Early stopping triggered at epoch {epoch+1}")
+        break
+
+print("\nTraining abgeschlossen!")      
 
 # Create Embeddings
 
