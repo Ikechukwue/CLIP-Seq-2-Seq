@@ -120,16 +120,34 @@ for epoch in range(epochs):
 
         # Accuracy/Recall@1 calculation
         with torch.no_grad():
+            # Recall@1
             preds_i2t = torch.argmax(logits_per_image, dim=1)
             preds_t2i = torch.argmax(logits_per_text, dim=1)
+            # Recall@5
+            # Image --> Text
+            top5_preds_i2t = torch.topk(logits_per_image, k=5, dim=1).indices
+            top5_correct_i2t = (top5_preds_i2t == labels.unsqueeze(1)).any(dim=1).sum().item() # unsqueeze: create row
+            # Text --> Image
+            top5_preds_t2i = torch.topk(logits_per_text, k=5, dim=1).indices
+            top5_correct_t2i = (top5_preds_t2i == labels.unsqueeze(1)).any(dim=1).sum().item()
+            
+            # Count Recall@5
+            total_correct_i2t_5 += top5_correct_i2t
+            total_correct_t2i_5 += top5_correct_t2i
+
+            # Count Recall@1
             total_correct_i2t += (preds_i2t == labels).sum().item()
             total_correct_t2i += (preds_t2i == labels).sum().item()
             total_samples += images.size(0)
+
 
     mean_cosine_sim_epoch = cosine_sim_sum / len(dataloader)
     mean_loss = loss_sum / len(dataloader)
     epoch_recall_i2t = total_correct_i2t / total_samples
     epoch_recall_t2i = total_correct_t2i / total_samples
+    epoch_recall_i2t_5 = total_correct_i2t_5 / total_samples
+    epoch_recall_t2i_5 = total_correct_t2i_5 / total_samples
+
 
     print(f"Epoch {epoch+1}/{epochs} - Cosine Similarity: {mean_cosine_sim_epoch:.4f} - Loss: {mean_loss:.4f}")
     print(f"Recall@1 I→T: {epoch_recall_i2t*100:.2f}% | T→I: {epoch_recall_t2i*100:.2f}%\n")
@@ -139,8 +157,10 @@ for epoch in range(epochs):
     writer.add_scalar("CosineSimilarity/train", mean_cosine_sim_epoch, epoch)
     writer.add_scalar("Recall@1/Image→Text", epoch_recall_i2t, epoch)
     writer.add_scalar("Recall@1/Text→Image", epoch_recall_t2i, epoch)
-    #writer.add_scalar("Recall@5/I→T", epoch_recall5_i2t, epoch)    # Recall 5
-    #writer.add_scalar("Recall@5/T→I", epoch_recall5_t2i, epoch)
+    # Recall @5 paramaters
+    writer.add_scalar("Recall@5/I→T", epoch_recall_i2t_5, epoch)
+    writer.add_scalar("Recall@5/T→I", epoch_recall_t2i_5, epoch)
+    # Caption Generation parameters
     #writer.add_scalar("BLEU/validation", bleu_score, epoch)
 
     if stopper.is_best():
