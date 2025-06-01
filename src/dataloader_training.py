@@ -13,6 +13,8 @@ sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
 from torch.utils.tensorboard import SummaryWriter
 from early_stopping import EarlyStopper
+from datetime import datetime
+
 
 
 
@@ -21,7 +23,7 @@ df = pd.read_parquet("/data/langer/LAION/laion/bear.parquet")
 df = df[df['caption'].str.contains("bear", case=False)]
 
 # create small subset for testing TODO auskommentieren, wenn fertig!
-df = df.sample(n=250, random_state=42)
+# df = df.sample(n=250, random_state=42)
 
 # Prepare dataset and dataloader
 dataset = CustomDataset(df, "/data/langer/LAION/laion/images")
@@ -34,7 +36,7 @@ def custom_collate(batch):
 
 dataloader = DataLoader(
     dataset,
-    batch_size=64, #TODO meeeehr
+    batch_size=128, #TODO meeeehr
     shuffle=True,
     num_workers=4,
     drop_last=True,
@@ -58,12 +60,16 @@ model = CLIP(
     transformer_layers=12
 ).to(device)
 
-optimizer = torch.optim.AdamW(model.parameters(), lr=5e-6, weight_decay=0.2)
-stopper = EarlyStopper(patience=5, threshold=0.01, mode='max')
-writer = SummaryWriter(log_dir="./runs/clip_captioning")
+optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5, weight_decay=0.2)
+stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
+timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+log_name = f"test_bs{dataloader.batch_size}_lr{optimizer.param_groups[0]['lr']}_{timestamp}"
+
+writer = SummaryWriter(log_dir=f"./runs/{log_name}")
+
 
 print("Start Training\n")
-epochs = 100
+epochs = 1
 
 for epoch in range(epochs):
     model.train()
@@ -72,6 +78,9 @@ for epoch in range(epochs):
 
     total_correct_i2t = 0
     total_correct_t2i = 0
+    total_correct_i2t_5 = 0
+    total_correct_t2i_5 = 0
+
     total_samples = 0
 
     for batch_idx, batch in enumerate(tqdm(dataloader, desc=f"Epoch {epoch+1}/{epochs}", unit="batch")):
@@ -124,7 +133,21 @@ for epoch in range(epochs):
 
     print(f"Epoch {epoch+1}/{epochs} - Cosine Similarity: {mean_cosine_sim_epoch:.4f} - Loss: {mean_loss:.4f}")
     print(f"Recall@1 I→T: {epoch_recall_i2t*100:.2f}% | T→I: {epoch_recall_t2i*100:.2f}%\n")
+    
+    # Tensorboard Parameters
+    writer.add_scalar("Loss/train", mean_loss, epoch)   
+    writer.add_scalar("CosineSimilarity/train", mean_cosine_sim_epoch, epoch)
+    writer.add_scalar("Recall@1/Image→Text", epoch_recall_i2t, epoch)
+    writer.add_scalar("Recall@1/Text→Image", epoch_recall_t2i, epoch)
+    #writer.add_scalar("Recall@5/I→T", epoch_recall5_i2t, epoch)    # Recall 5
+    #writer.add_scalar("Recall@5/T→I", epoch_recall5_t2i, epoch)
+    #writer.add_scalar("BLEU/validation", bleu_score, epoch)
 
+    if stopper.is_best():
+        writer.add_scalar("BestEpoch/Marker", 1.0, epoch)
+
+
+    # update early stopper
     stopper.step(mean_cosine_sim_epoch)
 
     # save model checkpoint if loss is lower than previous best
@@ -137,7 +160,25 @@ for epoch in range(epochs):
         print(f"Early stopping triggered at epoch {epoch+1}")
         break
 
-print("\nTraining abgeschlossen!")      
+print("\nTraining abgeschlossen!")
+
+
+# Tensorboard Parameters
+writer.add_hparams(
+    {
+        'epochs': epochs,
+        'batch_size': dataloader.batch_size,
+        'dataset_size': len(dataset),
+    },
+    {
+        'final_loss': mean_loss,
+        'final_recall@1_i2t': epoch_recall_i2t,
+        'final_recall@1_t2i': epoch_recall_t2i,
+        'final_cosine_sim': mean_cosine_sim_epoch
+    }
+)
+
+writer.close()
 
 # Create Embeddings
 
@@ -159,3 +200,4 @@ with torch.no_grad():
 
 
 # TODO embeddings speichern??
+# start Tensorboard; Terminal: tensorboard --logdir=runs

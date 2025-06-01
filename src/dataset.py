@@ -5,8 +5,8 @@ import torchvision.transforms as transforms
 from torch.utils.data import Dataset, DataLoader
 from PIL import Image
 import sys
-import clip
 sys.path.append("/home/proj25gr4/CLIP")
+import clip
 from packaging import version
 from clip.simple_tokenizer import SimpleTokenizer
 import matplotlib.pyplot as plt
