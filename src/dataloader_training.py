@@ -14,6 +14,11 @@ from clip.model import CLIP
 from torch.utils.tensorboard import SummaryWriter
 from early_stopping import EarlyStopper
 from datetime import datetime
+import os
+
+base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+os.makedirs(os.path.join(base_dir, "models"), exist_ok=True)
+model_path = os.path.join(base_dir, "models", "best.pth")
 
 
 
@@ -62,10 +67,11 @@ model = CLIP(
 
 optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5, weight_decay=0.2)
 stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
+lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
 timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+runs_dir = os.path.join(base_dir, "runs")
 log_name = f"test_bs{dataloader.batch_size}_lr{optimizer.param_groups[0]['lr']}_{timestamp}"
-
-writer = SummaryWriter(log_dir=f"./runs/{log_name}")
+writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
 
 
 print("Start Training\n")
@@ -115,6 +121,7 @@ for epoch in range(epochs):
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
+        lr_scheduler.step(mean_cosine_sim)
 
         loss_sum += loss.item()
 
@@ -151,6 +158,7 @@ for epoch in range(epochs):
 
     print(f"Epoch {epoch+1}/{epochs} - Cosine Similarity: {mean_cosine_sim_epoch:.4f} - Loss: {mean_loss:.4f}")
     print(f"Recall@1 I→T: {epoch_recall_i2t*100:.2f}% | T→I: {epoch_recall_t2i*100:.2f}%\n")
+    print(f"Recall@5 I→T: {epoch_recall_i2t_5*100:.2f}% | T→I: {epoch_recall_t2i_5*100:.2f}%\n")
     
     # Tensorboard Parameters
     writer.add_scalar("Loss/train", mean_loss, epoch)   
@@ -163,19 +171,27 @@ for epoch in range(epochs):
     # Caption Generation parameters
     #writer.add_scalar("BLEU/validation", bleu_score, epoch)
 
-    if stopper.is_best():
-        writer.add_scalar("BestEpoch/Marker", 1.0, epoch)
 
+    lr = str(optimizer.param_groups[0]['lr']).replace('.', 'p')
+
+    #if (epoch + 1) % 5 == 0:    # starting at epoch 5
+    #    torch.save(
+    #        model.state_dict(),
+    #        f"./models/clip_bs{dataloader.batch_size}_lr{lr}_epoch{epoch+1}.pth"
+    #    )# batchsize, learning rate of optimizer, epoch number, p(oint) instead of .
 
     # update early stopper
     stopper.step(mean_cosine_sim_epoch)
 
     # save model checkpoint if loss is lower than previous best
     if stopper.is_best():
-        torch.save(model.state_dict(), "./models/clip_trained.pth") #TODO absoluter Pfad
+        torch.save(model.state_dict(), model_path)
+        writer.add_scalar("BestEpoch/Marker", 1.0, epoch)
         print(f"New best model saved at epoch {epoch+1}")
 
-    # early stopping?
+
+
+        # early stopping?
     if stopper.early_stop:
         print(f"Early stopping triggered at epoch {epoch+1}")
         break
@@ -194,6 +210,8 @@ writer.add_hparams(
         'final_loss': mean_loss,
         'final_recall@1_i2t': epoch_recall_i2t,
         'final_recall@1_t2i': epoch_recall_t2i,
+        'final_recall@5_i2t': epoch_recall_i2t_5,
+        'final_recall@5_t2i': epoch_recall_t2i_5,
         'final_cosine_sim': mean_cosine_sim_epoch
     }
 )
