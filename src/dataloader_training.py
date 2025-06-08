@@ -4,14 +4,14 @@ import pandas as pd
 import torch
 import sys
 import numpy as np
-if not hasattr(np, 'bool8'):
-    np.bool8 = np.bool_
+#if not hasattr(np, 'bool8'):
+#    np.bool8 = np.bool_
 from tqdm import tqdm
 import warnings
 warnings.filterwarnings("ignore", message="Palette images with Transparency expressed in bytes should be converted to RGBA images")
 sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
-from torch.utils.tensorboard import SummaryWriter
+from torch.utils.tensorboard.writer import SummaryWriter
 from early_stopping import EarlyStopper
 from datetime import datetime
 import os
@@ -19,7 +19,6 @@ import os
 base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 os.makedirs(os.path.join(base_dir, "models"), exist_ok=True)
 model_path = os.path.join(base_dir, "models", "best.pth")
-
 
 
 
@@ -69,13 +68,20 @@ optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5, weight_decay=0.2)
 stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
 lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
 timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-runs_dir = os.path.join(base_dir, "runs")
+runs_dir = "/home/proj25gr4/proj25gr4/runs"
 log_name = f"test_bs{dataloader.batch_size}_lr{optimizer.param_groups[0]['lr']}_{timestamp}"
 writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
 
 
 print("Start Training\n")
 epochs = 1
+
+mean_loss = float('nan')
+mean_cosine_sim_epoch = float('nan')
+epoch_recall_i2t = float('nan')
+epoch_recall_t2i = float('nan')
+epoch_recall_i2t_5 = float('nan')
+epoch_recall_t2i_5 = float('nan')
 
 for epoch in range(epochs):
     model.train()
@@ -207,12 +213,12 @@ writer.add_hparams(
         'dataset_size': len(dataset),
     },
     {
-        'final_loss': mean_loss,
-        'final_recall@1_i2t': epoch_recall_i2t,
-        'final_recall@1_t2i': epoch_recall_t2i,
-        'final_recall@5_i2t': epoch_recall_i2t_5,
-        'final_recall@5_t2i': epoch_recall_t2i_5,
-        'final_cosine_sim': mean_cosine_sim_epoch
+        'final_loss': float(mean_loss),
+        'final_recall@1_i2t': float(epoch_recall_i2t),
+        'final_recall@1_t2i': float(epoch_recall_t2i),
+        'final_recall@5_i2t': float(epoch_recall_i2t_5),
+        'final_recall@5_t2i': float(epoch_recall_t2i_5),
+        'final_cosine_sim': float(mean_cosine_sim_epoch)
     }
 )
 
@@ -235,6 +241,13 @@ with torch.no_grad():
         text_features = text_features / text_features.norm(dim=-1, keepdim=True)
 
         break  # Only run on the first batch
+
+# Save Embedding (when we have a good model)
+#    torch.save({
+#    "image_features": image_features.cpu(),  # Tensor[N, D]
+#    "captions": raw_captions  # Liste von Strings
+#}, "data/caption_data.pt")
+
 
 
 # TODO embeddings speichern??

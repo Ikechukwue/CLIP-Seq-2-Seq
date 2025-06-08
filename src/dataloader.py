@@ -1,4 +1,5 @@
 from torch.utils.data import DataLoader
+from torch.utils.data import default_collate
 from dataset import CustomDataset
 import pandas as pd
 import torch
@@ -20,7 +21,7 @@ def custom_collate(batch):
     batch = [item for item in batch if item is not None]
     if len(batch) == 0:
         return None
-    return torch.utils.data.dataloader.default_collate(batch)
+    return default_collate(batch)
 
 dataloader = DataLoader(
     dataset,
