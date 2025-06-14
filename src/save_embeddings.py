@@ -13,12 +13,12 @@ image_dir = "/data/langer/LAION/laion/images"
 output_path = "/home/proj25gr4/proj25gr/data/clip_embeddings.pth"
 os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-device = "cuda" if torch.cuda.is_available() else "cpu"
+device = "cpu"
 
 df = pd.read_parquet(parquet_path)
 df = df[df['caption'].str.contains("bear", case=False)]
 
-dataset = CustomDataset(df, image_dir)
+dataset = CustomDataset(df, image_dir, cleaned=True)
 
 def custom_collate(batch):  # remove broken images
     batch = [item for item in batch if item is not None]
@@ -28,7 +28,7 @@ def custom_collate(batch):  # remove broken images
 
 dataloader = DataLoader(
     dataset,
-    batch_size=128,
+    batch_size=64,
     shuffle=False,  # same order
     num_workers=4,
     drop_last=False,
@@ -73,7 +73,7 @@ with torch.no_grad():                                           # no gradient, b
 
         # save
         torch.save({
-    "image_features": torch.cat(all_features),  # make a big tensor out of the batches; [N, 512]
+    "image_features": torch.cat(all_features),  # value: one 2D tensor of shape [N, 512] with image embeddings
     "captions": all_captions    # list of str, same order like embeddings; [N] list of strings --> Dict with ensor and captions
 }, output_path)
 

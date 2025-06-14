@@ -16,18 +16,30 @@ import numpy as np
 
 class CustomDataset(Dataset):
 
-    def __init__(self, dataframe, image_dir, ):
+    def __init__(self, dataframe, image_dir, cleaned=False):
         self.dataframe = dataframe.copy()   # dataframe will only be changed in this class, not global
         self.image_dir = image_dir
 
         self.transform = self.transforming()
         
         self.tokenizer = SimpleTokenizer()
+        if not cleaned:
+            self.lookup_table = self.build_lookup_table()
+            self.clean()
+            self.drop_missing_images()
+        else:
+            self.lookup_table = self.build_lookup_table_from_existing()
 
-        self.lookup_table = self.build_lookup_table()
-        self.clean()
-        self.drop_missing_images()
-
+    def build_lookup_table_from_existing(self):
+        lookup = {}
+        for sample_id in self.dataframe['sample_id']:
+            for ext in ['.jpg', '.png', '.jpeg', '.avif']:
+                path = os.path.join(self.image_dir, f"{sample_id}{ext}")
+                if os.path.exists(path):
+                    lookup[sample_id] = path
+                    break
+        print(len(lookup), "images found in lookup table.")
+        return lookup
 
     def build_lookup_table(self):
         extensions = ['.jpg', '.png', '.jpeg', '.avif']
@@ -208,8 +220,13 @@ if __name__ == "__main__":
 
     df = df[df['caption'].str.contains("bear", case=False)] # only captions containing bear
 
-    dataset = CustomDataset(df, "/data/langer/LAION/laion/images")
+    dataset = CustomDataset(df, "/data/langer/LAION/laion/images", cleaned=False)
 
+    # Extract the cleaned DataFrame
+    cleaned_df = dataset.dataframe.copy()
+
+    # Optionally: save to disk for reuse
+    cleaned_df.to_parquet("cleaned_bear.parquet")
 #    sample = dataset[0] # first image and token
 #    if sample is not None:
 #        image, tokens, sample_id = sample

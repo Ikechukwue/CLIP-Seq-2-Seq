@@ -4,17 +4,18 @@ import pandas as pd
 import torch
 import sys
 import numpy as np
-#if not hasattr(np, 'bool8'):
-#    np.bool8 = np.bool_
+if not hasattr(np, 'bool8'):
+    np.bool8 = np.bool_
 from tqdm import tqdm
 import warnings
 warnings.filterwarnings("ignore", message="Palette images with Transparency expressed in bytes should be converted to RGBA images")
 sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
-from torch.utils.tensorboard.writer import SummaryWriter
+from torch.utils.tensorboard import SummaryWriter
 from early_stopping import EarlyStopper
 from datetime import datetime
 import os
+from sklearn.model_selection import train_test_split
 
 base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 os.makedirs(os.path.join(base_dir, "models"), exist_ok=True)
@@ -22,15 +23,22 @@ model_path = os.path.join(base_dir, "models", "best.pth")
 
 
 
+
 # Load and filter data
-df = pd.read_parquet("/data/langer/LAION/laion/bear.parquet")
+df = pd.read_parquet("./src/data/cleaned_bear.parquet")
 df = df[df['caption'].str.contains("bear", case=False)]
 
 # create small subset for testing TODO auskommentieren, wenn fertig!
-# df = df.sample(n=250, random_state=42)
+#df = df.sample(n=2500, random_state=42)
 
 # Prepare dataset and dataloader
-dataset = CustomDataset(df, "/data/langer/LAION/laion/images")
+df_train, df_temp = train_test_split(df, test_size=0.2, random_state=42)
+df_val, df_test = train_test_split(df_temp, test_size=0.5, random_state=42)
+
+# Create Dataset instances
+dataset_train = CustomDataset(df_train, "/data/langer/LAION/laion/images", cleaned=True)
+dataset_val = CustomDataset(df_val, "/data/langer/LAION/laion/images", cleaned=True)
+dataset_test = CustomDataset(df_test, "/data/langer/LAION/laion/images", cleaned=True)
 
 def custom_collate(batch):
     batch = [item for item in batch if item is not None]
@@ -38,12 +46,31 @@ def custom_collate(batch):
         return None
     return default_collate(batch)
 
-dataloader = DataLoader(
-    dataset,
-    batch_size=128, #TODO meeeehr
+batch_size = 64  # Adjust batch size as needed
+dataloader_train = DataLoader(
+    dataset_train,
+    batch_size=batch_size,
     shuffle=True,
     num_workers=4,
     drop_last=True,
+    collate_fn=custom_collate
+)
+
+dataloader_val = DataLoader(
+    dataset_val,
+    batch_size=batch_size,
+    shuffle=False,
+    num_workers=4,
+    drop_last=False,
+    collate_fn=custom_collate
+)
+
+dataloader_test = DataLoader(
+    dataset_test,
+    batch_size=batch_size,
+    shuffle=False,
+    num_workers=4,
+    drop_last=False,
     collate_fn=custom_collate
 )
 
@@ -69,19 +96,12 @@ stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
 lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
 timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 runs_dir = "/home/proj25gr4/proj25gr4/runs"
-log_name = f"test_bs{dataloader.batch_size}_lr{optimizer.param_groups[0]['lr']}_{timestamp}"
+log_name = f"test_bs{dataloader_train.batch_size}_lr{optimizer.param_groups[0]['lr']}_{timestamp}"
 writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
 
 
 print("Start Training\n")
 epochs = 1
-
-mean_loss = float('nan')
-mean_cosine_sim_epoch = float('nan')
-epoch_recall_i2t = float('nan')
-epoch_recall_t2i = float('nan')
-epoch_recall_i2t_5 = float('nan')
-epoch_recall_t2i_5 = float('nan')
 
 for epoch in range(epochs):
     model.train()
@@ -95,7 +115,7 @@ for epoch in range(epochs):
 
     total_samples = 0
 
-    for batch_idx, batch in enumerate(tqdm(dataloader, desc=f"Epoch {epoch+1}/{epochs}", unit="batch")):
+    for batch_idx, batch in enumerate(tqdm(dataloader_train, desc=f"Epoch {epoch+1}/{epochs}", unit="batch")):
         if batch is None:
             continue
         images, tokens, ids = batch
@@ -152,10 +172,60 @@ for epoch in range(epochs):
             total_correct_i2t += (preds_i2t == labels).sum().item()
             total_correct_t2i += (preds_t2i == labels).sum().item()
             total_samples += images.size(0)
+    model.eval()
+    val_loss_sum = 0.0
+    val_cosine_sim_sum = 0.0
 
+    val_total_correct_i2t = 0
+    val_total_correct_t2i = 0
+    val_total_correct_i2t_5 = 0
+    val_total_correct_t2i_5 = 0
+    val_total_samples = 0
 
-    mean_cosine_sim_epoch = cosine_sim_sum / len(dataloader)
-    mean_loss = loss_sum / len(dataloader)
+    with torch.no_grad():
+        for batch in dataloader_val:
+            if batch is None:
+                continue
+            images, tokens, ids = batch
+            images = images.to(device)
+            tokens = tokens.to(device)
+
+            image_features = model.encode_image(images)
+            text_features = model.encode_text(tokens)
+
+            image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+            text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+
+            logits_per_image = image_features @ text_features.t()
+            logits_per_text = logits_per_image.t()
+            labels = torch.arange(images.size(0), device=device)
+
+            loss_img = torch.nn.functional.cross_entropy(logits_per_image, labels)
+            loss_txt = torch.nn.functional.cross_entropy(logits_per_text, labels)
+            loss = (loss_img + loss_txt) / 2
+            val_loss_sum += loss.item()
+
+            cosine_sim_diag = torch.diag(logits_per_image)
+            val_cosine_sim_sum += cosine_sim_diag.mean().item()
+
+            preds_i2t = torch.argmax(logits_per_image, dim=1)
+            preds_t2i = torch.argmax(logits_per_text, dim=1)
+
+            top5_preds_i2t = torch.topk(logits_per_image, k=5, dim=1).indices
+            top5_preds_t2i = torch.topk(logits_per_text, k=5, dim=1).indices
+
+            val_total_correct_i2t_5 += (top5_preds_i2t == labels.unsqueeze(1)).any(dim=1).sum().item()
+            val_total_correct_t2i_5 += (top5_preds_t2i == labels.unsqueeze(1)).any(dim=1).sum().item()
+
+            val_total_correct_i2t += (preds_i2t == labels).sum().item()
+            val_total_correct_t2i += (preds_t2i == labels).sum().item()
+            val_total_samples += images.size(0)
+
+    mean_val_loss = val_loss_sum / len(dataloader_val)
+    mean_val_cosine_sim = val_cosine_sim_sum / len(dataloader_val)
+
+    mean_cosine_sim_epoch = cosine_sim_sum / len(dataloader_train)
+    mean_loss = loss_sum / len(dataloader_train)
     epoch_recall_i2t = total_correct_i2t / total_samples
     epoch_recall_t2i = total_correct_t2i / total_samples
     epoch_recall_i2t_5 = total_correct_i2t_5 / total_samples
@@ -165,7 +235,9 @@ for epoch in range(epochs):
     print(f"Epoch {epoch+1}/{epochs} - Cosine Similarity: {mean_cosine_sim_epoch:.4f} - Loss: {mean_loss:.4f}")
     print(f"Recall@1 I→T: {epoch_recall_i2t*100:.2f}% | T→I: {epoch_recall_t2i*100:.2f}%\n")
     print(f"Recall@5 I→T: {epoch_recall_i2t_5*100:.2f}% | T→I: {epoch_recall_t2i_5*100:.2f}%\n")
-    
+    print(f"Validation Loss: {mean_val_loss:.4f} - Validation Cosine Similarity: {mean_val_cosine_sim:.4f}")
+    print(f"Validation Recall@1 I→T: {val_total_correct_i2t / val_total_samples * 100:.2f}% | T→I: {val_total_correct_t2i / val_total_samples * 100:.2f}%\n")
+    print(f"Validation Recall@5 I→T: {val_total_correct_i2t_5 / val_total_samples * 100:.2f}% | T→I: {val_total_correct_t2i_5 / val_total_samples * 100:.2f}%\n")
     # Tensorboard Parameters
     writer.add_scalar("Loss/train", mean_loss, epoch)   
     writer.add_scalar("CosineSimilarity/train", mean_cosine_sim_epoch, epoch)
@@ -209,46 +281,20 @@ print("\nTraining abgeschlossen!")
 writer.add_hparams(
     {
         'epochs': epochs,
-        'batch_size': dataloader.batch_size,
-        'dataset_size': len(dataset),
+        'batch_size': dataloader_train.batch_size,
+        'dataset_size': len(dataset_train),
     },
     {
-        'final_loss': float(mean_loss),
-        'final_recall@1_i2t': float(epoch_recall_i2t),
-        'final_recall@1_t2i': float(epoch_recall_t2i),
-        'final_recall@5_i2t': float(epoch_recall_i2t_5),
-        'final_recall@5_t2i': float(epoch_recall_t2i_5),
-        'final_cosine_sim': float(mean_cosine_sim_epoch)
+        'final_loss': mean_loss,
+        'final_recall@1_i2t': epoch_recall_i2t,
+        'final_recall@1_t2i': epoch_recall_t2i,
+        'final_recall@5_i2t': epoch_recall_i2t_5,
+        'final_recall@5_t2i': epoch_recall_t2i_5,
+        'final_cosine_sim': mean_cosine_sim_epoch
     }
 )
 
 writer.close()
 
-# Create Embeddings
-
-model.eval()
-with torch.no_grad():
-    for images, tokens, ids in dataloader:
-        images = images.to(device)
-        tokens = tokens.to(device)
-
-        # Encode images and text
-        image_features = model.encode_image(images)
-        text_features = model.encode_text(tokens)
-
-        # Normalize features (L2 norm)
-        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
-        text_features = text_features / text_features.norm(dim=-1, keepdim=True)
-
-        break  # Only run on the first batch
-
-# Save Embedding (when we have a good model)
-#    torch.save({
-#    "image_features": image_features.cpu(),  # Tensor[N, D]
-#    "captions": raw_captions  # Liste von Strings
-#}, "data/caption_data.pt")
-
-
-
 # TODO embeddings speichern??
-# start Tensorboard; Terminal: tensorboard --logdir=runs
+# start Tensorboard; Terminal: tensorboard --logdir=/home/proj25gr4/proj25gr4/runs
