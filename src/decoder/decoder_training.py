@@ -8,6 +8,11 @@ from decoder_dataset import DecoderDataset, decoder_collate
 
 # WORK IN PROGRESS (könnt aber auch Dinge ändern :D)
 
+# we need to save the model after training
+# some parameters to evaluate the model later (BLEU Score zB, generierte caption mit echter caption vergleichen)
+# 
+
+
 # load data
 data_path = "/home/proj25gr4/proj25gr4/data/clip_embeddings.pth"
 saved = torch.load(data_path)
@@ -56,9 +61,9 @@ optimizer = optimizer = torch.optim.AdamW(
 # Training Loop
 
 print("Start Training\n")
-def train_decoder(model, dataloader, optimizer, device, num_epochs=10):
+def train_decoder(decoder, dataloader, optimizer, device, num_epochs=10):
     for epoch in range(num_epochs):
-        model.train()
+        decoder.train()
         total_loss = 0.0
 
         for batch in dataloader:
@@ -91,15 +96,65 @@ def train_decoder(model, dataloader, optimizer, device, num_epochs=10):
         avg_loss = total_loss / len(dataloader)
         print(f"Epoch [{epoch + 1}/{num_epochs}], Loss: {avg_loss:.4f}")
 
-# we could save checkpoints here
-# and we also need to save the model after training
-# some parameters to evaluate the model later (BLEU Score zB, generierte caption mit echter caption vergleichen)
-# def generate caption (neue klasse?)
-# 
+# TODO we could save checkpoints here
+
+
+def generate_caption(image_feature, decoder, token_embedding, output_projection, tokenizer, max_length=77):
+    
+    # Evaluation mode
+    decoder.eval()
+    token_embedding.eval()
+    output_projection.eval()   # input vector, output token ids
+
+    with torch.no_grad():
+        image_feature = image_feature.unsqueeze(0).to(device)       #unsqueeze [512] to [1, 512]
+        image_feature = image_feature.unsqueeze(1)  # format image embedding to [Batch, SeqLen, FeatureDim] (1, 1, 512)
+
+        # get start and end from the tokenizer
+        sos_token = tokenizer.encoder["<|startoftext|>"]
+        eos_token = tokenizer.encoder["<|endoftext|>"]
+
+        input_tokens = torch.tensor([[sos_token]], dtype=torch.long).to(device)
+    
+        for _ in range(max_length):
+            # Token --> Embedding; [1, T, 512]
+            input_embeddings = token_embedding(input_tokens)
+
+            decoded = decoder(
+                x=input_embeddings,
+                memory=image_feature,
+                src_mask=None,
+                tgt_mask=None
+            )
+            
+            logits = output_projection(decoded) # 
+
+            last_logits = logits[:, -1, :]           #take the last token's prediction logits
+            next_token = torch.argmax(last_logits, dim=-1).unsqueeze(0)  # take the token with the highest probability
+
+            input_tokens = torch.cat([input_tokens, next_token], dim=1) # add the predicted token (next_token) to the input sequence (input_tokens)
+            
+            if next_token.item() == eos_token:
+                break
+
+        # Remove SOS and EOS
+        token_ids = input_tokens.squeeze().tolist()
+        # If SOS is present, cut off until then
+        if sos_token in token_ids:
+            token_ids = token_ids[token_ids.index(sos_token) + 1:]  # remove the start token from the list
+        # If EOS is present, cut off until then
+        if eos_token in token_ids:
+            token_ids = token_ids[:token_ids.index(eos_token)]
+
+        caption = tokenizer.decode(token_ids)   # convert token ids to string caption
+        return caption
+
+
+
 
 
 train_decoder(
-    model=decoder,
+    decoder=decoder,
     dataloader=dataloader,
     optimizer=optimizer,
     device=device,
