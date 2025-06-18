@@ -25,7 +25,7 @@ model_path = os.path.join(base_dir, "models", "best.pth")
 
 
 # Load and filter data
-df = pd.read_parquet("./src/data/cleaned_bear.parquet")
+df = pd.read_parquet("./data/cleaned_bear.parquet")
 df = df[df['caption'].str.contains("bear", case=False)]
 
 # create small subset for testing TODO auskommentieren, wenn fertig!

@@ -1,20 +1,25 @@
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
+import sys
+sys.path.append("/home/proj25gr4/CLIP")
+from clip.model import CLIP
 from clip.simple_tokenizer import SimpleTokenizer
 from decoder_layer import DecoderLayer
 from decoder import CaptionDecoder
 from decoder_dataset import DecoderDataset, decoder_collate
+import os
+from datetime import datetime
+import warnings
+warnings.filterwarnings("ignore", message="You are using `torch.load` with `weights_only=False`")
 
 # WORK IN PROGRESS (könnt aber auch Dinge ändern :D)
-
 # we need to save the model after training
-# some parameters to evaluate the model later (BLEU Score zB, generierte caption mit echter caption vergleichen)
-# 
+# some parameters to evaluate the model later (BLEU Score zB, generierte caption mit echter caption vergleichen) 
 
 
 # load data
-data_path = "/home/proj25gr4/proj25gr4/data/clip_embeddings.pth"
+data_path = "/home/proj25gr4/proj25gr4/src/data/clip_embeddings.pth"
 saved = torch.load(data_path)
 image_features = saved['image_features']
 captions = saved['captions']
@@ -23,7 +28,7 @@ captions = saved['captions']
 context_length = 77
 vocab_size = 49408              # Size of the words known to CLIP
 embedding_dim = 512
-num_epochs = 10
+num_epochs = 30
 batch_size = 64
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -56,14 +61,22 @@ optimizer = optimizer = torch.optim.AdamW(
     list(output_projection.parameters()),
     lr=1e-4
 )
-
-
+# Implement Masking
+def generate_causal_mask(seq_len: int, device: torch.device):
+    """
+    Create a causal attention mask (triangular) for autoregressive decoding.
+    Shape: [seq_len, seq_len] with -inf in the upper triangle
+    """
+    mask = torch.triu(torch.ones(seq_len, seq_len), diagonal=1).bool()
+    return mask.to(device)
 # Training Loop
 
-print("Start Training\n")
+
 def train_decoder(decoder, dataloader, optimizer, device, num_epochs=10):
+    print("Start Training\n")
+    decoder.train()
     for epoch in range(num_epochs):
-        decoder.train()
+        
         total_loss = 0.0
 
         for batch in dataloader:
@@ -79,12 +92,15 @@ def train_decoder(decoder, dataloader, optimizer, device, num_epochs=10):
             # Token --> Embedding
             input_embeddings = token_embedding(input_tokens)
 
+            # Generate causal mask: shape [T, T] for MultiheadAttention
+            tgt_seq_len = input_tokens.size(1)
+            causal_mask = generate_causal_mask(tgt_seq_len, device=device)
             # Forward pass through the decoder
             decoded_output = decoder(                   # from class decoder.py
                 x=input_embeddings,
                 memory=image_features,
                 src_mask=None,  # Assuming no source mask is needed for image features
-                tgt_mask=None   # Assuming no target mask is needed for training
+                tgt_mask=causal_mask
             )
             logits = output_projection(decoded_output)
 
@@ -95,7 +111,15 @@ def train_decoder(decoder, dataloader, optimizer, device, num_epochs=10):
             total_loss += loss.item()
         avg_loss = total_loss / len(dataloader)
         print(f"Epoch [{epoch + 1}/{num_epochs}], Loss: {avg_loss:.4f}")
-
+    model_save_path = "/home/proj25gr4/proj25gr4/src/models/decoder.pth"
+    os.makedirs(model_save_path, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    torch.save({
+        "decoder_state_dict": decoder.state_dict(),
+        "token_embedding_state_dict": token_embedding.state_dict(),
+        "output_projection_state_dict": output_projection.state_dict()
+    }, os.path.join(model_save_path, f"decoder_model_{timestamp}.pth"))
+    print(f"Model saved at: {model_save_path}/decoder_model_{timestamp}.pth")
 # TODO we could save checkpoints here
 
 
@@ -115,16 +139,20 @@ def generate_caption(image_feature, decoder, token_embedding, output_projection,
         eos_token = tokenizer.encoder["<|endoftext|>"]
 
         input_tokens = torch.tensor([[sos_token]], dtype=torch.long).to(device)
-    
+
         for _ in range(max_length):
             # Token --> Embedding; [1, T, 512]
             input_embeddings = token_embedding(input_tokens)
+
+             # Generate causal mask (triangular)
+            seq_len = input_tokens.size(1)
+            tgt_mask = torch.triu(torch.full((seq_len, seq_len), float('-inf')), diagonal=1).to(device)
 
             decoded = decoder(
                 x=input_embeddings,
                 memory=image_feature,
                 src_mask=None,
-                tgt_mask=None
+                tgt_mask=tgt_mask
             )
             
             logits = output_projection(decoded) # 
@@ -147,6 +175,7 @@ def generate_caption(image_feature, decoder, token_embedding, output_projection,
             token_ids = token_ids[:token_ids.index(eos_token)]
 
         caption = tokenizer.decode(token_ids)   # convert token ids to string caption
+
         return caption
 
 
@@ -160,3 +189,18 @@ train_decoder(
     device=device,
     num_epochs=num_epochs
 )
+# Generate sample captions
+tokenizer = SimpleTokenizer()
+print(tokenizer.decode([0]))
+print("\nGenerated captions on training examples:")
+for i in range(3):  # just show 3 samples
+
+    sample_feature = image_features[i]
+    caption = generate_caption(
+        image_feature=sample_feature,
+        decoder=decoder,
+        token_embedding=token_embedding,
+        output_projection=output_projection,
+        tokenizer=tokenizer
+    )
+    print(f"[{i}] {caption}")

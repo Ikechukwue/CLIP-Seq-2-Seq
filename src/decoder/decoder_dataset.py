@@ -1,5 +1,8 @@
 import torch
 from torch.utils.data import Dataset
+import sys
+sys.path.append("/home/proj25gr4/CLIP")
+from clip.model import CLIP
 from clip.simple_tokenizer import SimpleTokenizer
 
 # WORK IN PROGRESS (könnt aber auch Dinge ändern :D)
@@ -34,7 +37,7 @@ class DecoderDataset(Dataset):
         target_tokens = tokens[1:]                                  # Target tokens are all but the first token
 
         return {
-            "image_feature": torch.tensor(image_feature, dtype=torch.float32),
+            "image_feature": image_feature.clone().detach().float(),
             "input_tokens": torch.tensor(input_tokens, dtype=torch.long),
             "target_tokens": torch.tensor(target_tokens, dtype=torch.long)
         }

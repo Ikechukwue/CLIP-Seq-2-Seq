@@ -4,28 +4,46 @@ import torch.nn as nn
 class DecoderLayer(nn.Module):
     def __init__(self, *, d_model, self_attn, src_attn, feed_forward, dropout=0.1):
         super().__init__()
-        self.size = d_model # token embedding size
-        self.self_attn = self_attn # self attention module
-        self.src_attn = src_attn # source attention module
-        self.feed_forward = feed_forward # feed forward module
-        self.dropout = nn.Dropout(dropout) # probability of dropping out
-        if self.src_attn is not None:
-            self.norm_src_attn = nn.LayerNorm([d_model])
-        self.norm_ff = nn.LayerNorm([d_model])
+        self.size = d_model
+
+        # Attention and feed-forward modules
+        self.self_attn = self_attn
+        self.src_attn = src_attn
+        self.feed_forward = feed_forward
+        self.dropout = nn.Dropout(dropout)
+
+        # Layer normalizations
+        self.norm_self_attn = nn.LayerNorm(d_model)
+        self.norm_src_attn = nn.LayerNorm(d_model) if src_attn is not None else None
+        self.norm_ff = nn.LayerNorm(d_model)
+
+        # Optional: save input to FF layer
         self.is_save_ff_input = False
 
-#TODO was machen wir mit den masken??
-    def forward(self, *, x: torch.Tensor, mask: torch.Tensor, src: torch.Tensor, src_mask: torch.Tensor):
-        z = self.norm_self_attn(x) # normalize vectors before doing self attention
-        self_attn = self.self_attn(query = z, key = z, mask = mask) # run through self attention
-        x = x + self.dropout(self_attn) # add self attention results
-        if src is not None: # if source is provided (decoder layer paying attention to encoder outputs)
+    def forward(
+        self,
+        *,
+        x: torch.Tensor,
+        mask: torch.Tensor,
+        src: torch.Tensor = None,
+        src_mask: torch.Tensor = None
+    ) -> torch.Tensor:
+        # Self-attention block
+        z = self.norm_self_attn(x)
+        self_attn_output, _ = self.self_attn(query=z, key=z, value=z, attn_mask=mask, need_weights=False)
+        x = x + self.dropout(self_attn_output)
+
+        # Cross-attention block (if encoder output is provided)
+        if src is not None and self.src_attn is not None:
             z = self.norm_src_attn(x)
-            attn_src = self.src_attn(query=z, key=src, value=src, mask=src_mask)
-            x = x + self.dropout(attn_src)
-        z = self.norm_ff(x) # normalize for ff
-        if self.is_save_ff_input: # save input to ff-layer if specified
+            cross_attn_output, _ = self.src_attn(query=z, key=src, value=src, attn_mask=src_mask, need_weights=False)
+            x = x + self.dropout(cross_attn_output)
+
+        # Feed-forward block
+        z = self.norm_ff(x)
+        if self.is_save_ff_input:
             self.ff_input = z.clone()
-        ff = self.feed_forward(z) # pass through feed-forward network
-        x = x + self.dropout(ff) # add feed-forward results back
+        ff_output = self.feed_forward(z)
+        x = x + self.dropout(ff_output)
+
         return x
