@@ -14,6 +14,8 @@ import warnings
 warnings.filterwarnings("ignore", message="You are using `torch.load` with `weights_only=False`")
 import pandas as pd
 from sklearn.model_selection import train_test_split
+from torch.utils.tensorboard import SummaryWriter
+from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
 
 # Load data
 data_path = "/home/proj25gr4/proj25gr4/src/data/clip_embeddings.pth"
@@ -67,7 +69,9 @@ decoder = CaptionDecoder(layer=decoder_layer, n_layers=6).to(device)
 
 # Initialize token embedding with pretrained CLIP embeddings
 tokenizer = SimpleTokenizer()
-token_embedding = nn.Embedding(vocab_size, embedding_dim).to(device)
+# embeddings for the tokens
+# padding_idx=0 ensures that the padding token is ignored during training
+token_embedding = nn.Embedding(vocab_size, embedding_dim, padding_idx=0).to(device)
 
 # Initialize token embedding with CLIP's text encoder embeddings
 try:
@@ -116,15 +120,37 @@ optimizer = torch.optim.AdamW(
 # Add learning rate scheduler
 scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=15, gamma=0.8)
 
+# Tensorboard Parameters
+runs_dir = "/home/proj25gr4/proj25gr4/runs_decoder"
+timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+log_name = f"decoder_bs{batch_size}_lr{optimizer.param_groups[0]['lr']}_{timestamp}"
+writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
+
+
 def generate_causal_mask(seq_len: int, device: torch.device):
     """Create a causal attention mask for autoregressive decoding."""
     mask = torch.triu(torch.full((seq_len, seq_len), float('-inf')), diagonal=1)
     return mask.to(device)
 
-def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn):
+# Bilingual Evaluation Understudy: how similar the generated captions are to the real captions
+def compute_bleu(pred_text, target_text):
+    """Compute smoothed BLEU score for a single prediction-target pair."""
+    # Use method1 for smoothing: to avoid that short sentences get a zero BLEU score
+    smoothing = SmoothingFunction().method1
+    # method sentence_bleu expects lists of tokens, so we split the strings from the real and generated sentences into lists
+    return sentence_bleu([target_text.split()], pred_text.split(), smoothing_function=smoothing)
+
+def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, tokenizer, writer=None, epoch=None):
     decoder.eval()
     total_loss = 0
+    total_bleu = 0
+    total_correct = 0
+    total_tokens = 0
+    total_length = 0
     num_batches = 0
+
+    sos_token = tokenizer.encoder["<|startoftext|>"]
+    eos_token = tokenizer.encoder["<|endoftext|>"]
 
     with torch.no_grad():
         for batch in val_loader:
@@ -136,9 +162,7 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn):
             target_tokens = batch['target_tokens'].to(device)
 
             input_embeddings = token_embedding(input_tokens)
-
-            tgt_seq_len = input_tokens.size(1)
-            causal_mask = generate_causal_mask(tgt_seq_len, device)
+            causal_mask = generate_causal_mask(input_tokens.size(1), device)
 
             decoded_output = decoder(
                 x=input_embeddings,
@@ -149,13 +173,44 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn):
 
             logits = output_projection(decoded_output)
             loss = loss_fn(logits.reshape(-1, logits.size(-1)), target_tokens.reshape(-1))
-
             total_loss += loss.item()
-            num_batches += 1
 
-    return total_loss / num_batches if num_batches > 0 else float('inf')
+            predictions = torch.argmax(logits, dim=-1)
+        for i in range(predictions.size(0)):
+            pred_tokens = [t for t in predictions[i].tolist() if t not in [0, sos_token, eos_token]]
+            tgt_tokens = [t for t in target_tokens[i].tolist() if t not in [0, sos_token, eos_token]]
 
+            # BLEU score calculation, how good the generated captions are compared to the real captions
+            # Decode predicted and target token sequences into text
+            pred_text = tokenizer.decode(pred_tokens)   
+            tgt_text = tokenizer.decode(tgt_tokens)
 
+            total_bleu += compute_bleu(pred_text, tgt_text)
+
+            # Token-wise accuracy
+            mask = torch.tensor(tgt_tokens) != 0
+            correct = (torch.tensor(pred_tokens) == torch.tensor(tgt_tokens)) & mask
+            total_correct += correct.sum().item()
+            total_tokens += mask.sum().item()
+
+            total_length += len(pred_tokens)
+        num_batches += 1
+
+# calculate average metrics per epoch
+    avg_loss = total_loss / num_batches if num_batches else float('inf')
+    avg_bleu = total_bleu / num_batches if num_batches else 0.0
+    avg_accuracy = total_correct / total_tokens if total_tokens else 0.0
+    avg_length = total_length / (len(val_loader.dataset) or 1)
+
+    # Optional logging
+    if writer and epoch is not None:
+        writer.add_scalar("Metrics/BLEU", avg_bleu, epoch)
+        writer.add_scalar("Metrics/Accuracy", avg_accuracy, epoch)
+        writer.add_scalar("Metrics/AvgCaptionLength", avg_length, epoch)
+
+    return avg_loss
+
+# Evaluating the decoder
 def train_decoder(decoder, dataloader, optimizer, scheduler, device, num_epochs=10):
     print("Start Training\n")
     decoder.train()
@@ -168,7 +223,8 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, num_epochs=
         for batch in dataloader:
             if batch is None:
                 continue
-
+            
+            # Prepare Input data
             image_features = batch['image_features'].unsqueeze(1).to(device)  # [B, 1, 512]
             input_tokens = batch['input_tokens'].to(device)  # [B, T-1]
             target_tokens = batch['target_tokens'].to(device)  # [B, T-1]
@@ -190,8 +246,8 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, num_epochs=
                 tgt_mask=causal_mask
             )
 
-            # Output projection
-            logits = output_projection(decoded_output)  # [B, T-1, vocab_size]
+            # Output projection to [B, T-1, vocab_size]
+            logits = output_projection(decoded_output)
 
             # Compute loss
             loss = loss_fn(logits.reshape(-1, logits.size(-1)), target_tokens.reshape(-1))
@@ -213,9 +269,21 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, num_epochs=
         avg_loss = total_loss / num_batches if num_batches > 0 else 0
         current_lr = scheduler.get_last_lr()[0]
 
-        val_loss = evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn)
+        val_loss = evaluate(decoder,
+                            token_embedding,
+                            output_projection,
+                            val_loader,
+                            loss_fn,
+                            tokenizer=tokenizer,
+                            writer=writer,
+                            epoch=epoch
+                            )
         print(f"Epoch [{epoch+1}/{num_epochs}], Train Loss: {avg_loss:.4f}, Val Loss: {val_loss:.4f}")
 
+        # TensorBoard Logging
+        writer.add_scalar("Loss/train", avg_loss, epoch)
+        writer.add_scalar("Loss/val", val_loss, epoch)
+        writer.add_scalar("LR", current_lr, epoch)
 
         # Save checkpoint every 5 epochs
         if (epoch + 1) % 5 == 0:
@@ -227,6 +295,20 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, num_epochs=
 
     # Save final model
     save_final_model(decoder, token_embedding, output_projection)
+
+    # Hyperparameter Summary TensorBoard
+    writer.add_hparams(
+    {
+        'epochs': num_epochs,
+        'batch_size': batch_size,
+        'dataset_size': len(train_dataset),
+    },
+    {
+        'final_loss': avg_loss,
+        'final_val_loss': val_loss,
+    }
+)
+    writer.close()
 
 def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss):
     checkpoint_dir = "/home/proj25gr4/proj25gr4/src/models/checkpoints"
@@ -311,6 +393,7 @@ def generate_caption(image_feature, decoder, token_embedding, output_projection,
         caption = tokenizer.decode(token_ids)
         return caption
 
+
 # Training
 train_decoder(
     decoder=decoder,
@@ -337,3 +420,6 @@ for i in range(5):
     real_caption = lookup_table.get(sample_id, "UNKNOWN")
     print(f"[{i}] Generated: {caption}")
     print(f"[{i}] Original: {real_caption}")
+
+
+# Tensorboard: tensorboard --logdir=runs_decoder

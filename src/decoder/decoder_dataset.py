@@ -2,7 +2,9 @@ import torch
 from torch.utils.data import Dataset
 import sys
 sys.path.append("/home/proj25gr4/CLIP")
-from clip.simple_tokenizer import SimpleTokenizer
+from clip.simple_tokenizer import 
+
+
 
 class DecoderDataset(Dataset):
     def __init__(self, image_features, caption_ids, lookup_table, context_length=77):
