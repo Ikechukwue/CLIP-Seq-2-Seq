@@ -15,13 +15,17 @@ warnings.filterwarnings("ignore", message="You are using `torch.load` with `weig
 import pandas as pd
 from sklearn.model_selection import train_test_split
 from torch.utils.tensorboard import SummaryWriter
-from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
 
 # Load data
 data_path = "/home/proj25gr4/proj25gr4/src/data/clip_embeddings.pth"
 saved = torch.load(data_path)
 image_features = saved['image_features']
 captions = saved['captions']
+
+# paths
+CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/models/best.pth"
+DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/decoder_model_best.pth"
+CHECKPOINT_DIR = "/home/proj25gr4/proj25gr4/src/models/checkpoints"
 
 # Load cleaned dataframe
 df = pd.read_parquet("/home/proj25gr4/proj25gr4/src/data/cleaned_bear.parquet")
@@ -31,9 +35,11 @@ lookup_table = {row['sample_id']: row['caption'] for _, row in df.iterrows()}
 context_length = 77
 vocab_size = 49408
 embedding_dim = 512
-num_epochs = 3
+num_epochs = 30
 batch_size = 128
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+best_bleu = 0.0
+
 
 # Split data into training and validation sets
 # First split: Train vs Temp (Val + Test)
@@ -67,6 +73,7 @@ decoder_layer = DecoderLayer(
 )
 decoder = CaptionDecoder(layer=decoder_layer, n_layers=6).to(device)
 
+
 # Initialize token embedding with pretrained CLIP embeddings
 tokenizer = SimpleTokenizer()
 # embeddings for the tokens
@@ -87,7 +94,7 @@ try:
         transformer_heads=8,
         transformer_layers=12
     )
-    clip_checkpoint = torch.load("/home/proj25gr4/proj25gr4/models/best.pth", map_location=device)
+    clip_checkpoint = torch.load(CLIP_MODEL_PATH)
     clip_model.load_state_dict(clip_checkpoint)
     
     # Copy CLIP's token embeddings
@@ -98,6 +105,16 @@ except:
     print("Could not load CLIP weights, using random initialization")
 
 output_projection = nn.Linear(embedding_dim, vocab_size).to(device)
+
+# load best decoder model if it exists
+if os.path.exists(DECODER_BEST_MODEL_PATH):
+    checkpoint = torch.load(DECODER_BEST_MODEL_PATH, map_location=device)
+    best_bleu = checkpoint.get("bleu_score", 0.0)
+    decoder.load_state_dict(checkpoint["decoder_state_dict"])
+    token_embedding.load_state_dict(checkpoint["token_embedding_state_dict"])
+    output_projection.load_state_dict(checkpoint["output_projection_state_dict"])
+    print("Loaded decoder model weights from previous best model.")
+    print(f"Loaded best BLEU score from previous model: {best_bleu:.4f}")
 
 # Initialize output projection with CLIP's text projection (transposed)
 try:
@@ -134,11 +151,22 @@ def generate_causal_mask(seq_len: int, device: torch.device):
 
 # Bilingual Evaluation Understudy: how similar the generated captions are to the real captions
 def compute_bleu(pred_text, target_text):
-    """Compute smoothed BLEU score for a single prediction-target pair."""
-    # Use method1 for smoothing: to avoid that short sentences get a zero BLEU score
-    smoothing = SmoothingFunction().method1
-    # method sentence_bleu expects lists of tokens, so we split the strings from the real and generated sentences into lists
-    return sentence_bleu([target_text.split()], pred_text.split(), smoothing_function=smoothing)
+    """
+    Simple unigram BLEU score: proportion of predicted tokens that appear in the target.
+    """
+    # Split both predicted and target text into word tokens
+    pred_tokens = pred_text.split()
+    target_tokens = target_text.split()
+
+    if not pred_tokens or not target_tokens:
+        return 0.0
+
+    # Count how many predicted tokens also appear in the target
+    # simple "overlap" count (no position or frequency matching)
+    overlap = sum(1 for token in pred_tokens if token in target_tokens)
+    # Precision: what fraction of predicted tokens were "correct", appeared in the target
+    precision = overlap / len(pred_tokens)
+    return precision
 
 def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, tokenizer, writer=None, epoch=None):
     decoder.eval()
@@ -176,24 +204,42 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
             total_loss += loss.item()
 
             predictions = torch.argmax(logits, dim=-1)
-        for i in range(predictions.size(0)):
-            pred_tokens = [t for t in predictions[i].tolist() if t not in [0, sos_token, eos_token]]
-            tgt_tokens = [t for t in target_tokens[i].tolist() if t not in [0, sos_token, eos_token]]
 
-            # BLEU score calculation, how good the generated captions are compared to the real captions
-            # Decode predicted and target token sequences into text
-            pred_text = tokenizer.decode(pred_tokens)   
-            tgt_text = tokenizer.decode(tgt_tokens)
+            for i in range(predictions.size(0)):
+                pred_tokens = [t for t in predictions[i].tolist() if t not in [0, sos_token, eos_token]]
+                tgt_tokens = [t for t in target_tokens[i].tolist() if t not in [0, sos_token, eos_token]]
+                total_length += len(pred_tokens)
 
-            total_bleu += compute_bleu(pred_text, tgt_text)
+                # BLEU score calculation, how good the generated captions are compared to the real captions
+                # Decode predicted and target token sequences into text
+                pred_text = tokenizer.decode(pred_tokens)   
+                tgt_text = tokenizer.decode(tgt_tokens)
+
+                total_bleu += compute_bleu(pred_text, tgt_text)
 
             # Token-wise accuracy
-            mask = torch.tensor(tgt_tokens) != 0
-            correct = (torch.tensor(pred_tokens) == torch.tensor(tgt_tokens)) & mask
-            total_correct += correct.sum().item()
-            total_tokens += mask.sum().item()
+            # Flatten the predictions and targets for token-level comparison
+            flat_predictions = predictions.reshape(-1)
+            flat_targets = target_tokens.reshape(-1)
 
-            total_length += len(pred_tokens)
+            # Create a mask to exclude padding tokens (index 0)
+            non_pad_mask = (flat_targets != 0)
+
+            # Compare prediction and target at each position (ignoring padding)
+            is_correct = (flat_predictions == flat_targets)  # True where prediction is correct
+            is_not_padding = (flat_targets != 0)             # True where it's not a padding token
+
+            # Count how many correct predictions are not padding
+            correct_predictions_batch = (is_correct & is_not_padding).sum().item()
+
+            # Count how many real (non-padding) tokens there are
+            num_non_pad_tokens_batch = is_not_padding.sum().item()
+
+
+            # Accumulate totals across all batches
+            total_correct += correct_predictions_batch
+            total_tokens += num_non_pad_tokens_batch
+
         num_batches += 1
 
 # calculate average metrics per epoch
@@ -208,10 +254,10 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
         writer.add_scalar("Metrics/Accuracy", avg_accuracy, epoch)
         writer.add_scalar("Metrics/AvgCaptionLength", avg_length, epoch)
 
-    return avg_loss
+    return avg_loss, avg_bleu, avg_accuracy, avg_length
 
 # Evaluating the decoder
-def train_decoder(decoder, dataloader, optimizer, scheduler, device, num_epochs=10):
+def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0.0, num_epochs=10):
     print("Start Training\n")
     decoder.train()
     
@@ -269,7 +315,8 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, num_epochs=
         avg_loss = total_loss / num_batches if num_batches > 0 else 0
         current_lr = scheduler.get_last_lr()[0]
 
-        val_loss = evaluate(decoder,
+        val_loss, val_bleu, val_acc, val_len = evaluate(
+                            decoder,
                             token_embedding,
                             output_projection,
                             val_loader,
@@ -278,39 +325,60 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, num_epochs=
                             writer=writer,
                             epoch=epoch
                             )
-        print(f"Epoch [{epoch+1}/{num_epochs}], Train Loss: {avg_loss:.4f}, Val Loss: {val_loss:.4f}")
+
+        print(f"Epoch [{epoch+1}/{num_epochs}], Train Loss: {avg_loss:.4f}, Val Loss: {val_loss:.4f}, BLEU: {val_bleu:.4f}, Acc: {val_acc:.4f}, Len: {val_len:.4f}")
 
         # TensorBoard Logging
         writer.add_scalar("Loss/train", avg_loss, epoch)
         writer.add_scalar("Loss/val", val_loss, epoch)
         writer.add_scalar("LR", current_lr, epoch)
+        writer.add_scalar("Metrics/Accuracy", val_acc, epoch)
+        writer.add_scalar("Metrics/AvgCaptionLength", val_len, epoch)
+
+        # save model if bleu score improves
+        if val_bleu > best_bleu:
+            best_bleu = val_bleu
+            save_final_model(decoder, token_embedding, output_projection, suffix="best", bleu_score_to_save=best_bleu)
 
         # Save checkpoint every 5 epochs
         if (epoch + 1) % 5 == 0:
-            save_checkpoint(decoder, token_embedding, output_projection, epoch + 1, avg_loss)
+            save_checkpoint(decoder, token_embedding, output_projection, epoch + 1, avg_loss, best_bleu)
     
     # Final evaluation on test set
-    test_loss = evaluate(decoder, token_embedding, output_projection, test_loader, loss_fn)
+    test_loss, test_bleu, test_acc, test_len = evaluate(
+        decoder, token_embedding, output_projection, test_loader, loss_fn, tokenizer=tokenizer
+        )
+
     print(f"Test Loss: {test_loss:.4f}")
 
     # Save final model
-    save_final_model(decoder, token_embedding, output_projection)
-
+    save_final_model(decoder, token_embedding, output_projection, bleu_score_to_save=best_bleu)
     # Hyperparameter Summary TensorBoard
     writer.add_hparams(
     {
         'epochs': num_epochs,
         'batch_size': batch_size,
         'dataset_size': len(train_dataset),
+        'learning_rate': optimizer.param_groups[0]['lr'],
+        'weight_decay': optimizer.param_groups[0]['weight_decay'],
+        'embedding_dim': embedding_dim,
+        'num_decoder_layers': len(decoder.layers)
     },
     {
-        'final_loss': avg_loss,
+        'final_train_loss': avg_loss,
         'final_val_loss': val_loss,
+        'best_val_bleu': best_bleu,
+        'final_val_acc': val_acc,
+        'final_val_len': val_len,
+        'final_test_loss': test_loss,
+        'final_test_bleu': test_bleu,
+        'final_test_acc': test_acc,
+        'final_test_len': test_len
     }
 )
     writer.close()
 
-def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss):
+def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss, best_bleu):
     checkpoint_dir = "/home/proj25gr4/proj25gr4/src/models/checkpoints"
     os.makedirs(checkpoint_dir, exist_ok=True)
     
@@ -319,20 +387,28 @@ def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss):
         "loss": loss,
         "decoder_state_dict": decoder.state_dict(),
         "token_embedding_state_dict": token_embedding.state_dict(),
-        "output_projection_state_dict": output_projection.state_dict()
+        "output_projection_state_dict": output_projection.state_dict(),
+        "best_bleu": best_bleu
     }, os.path.join(checkpoint_dir, f"checkpoint_epoch_{epoch}.pth"))
 
-def save_final_model(decoder, token_embedding, output_projection):
+def save_final_model(decoder, token_embedding, output_projection, suffix="final", bleu_score_to_save=None):
     model_save_dir = "/home/proj25gr4/proj25gr4/src/models"
     os.makedirs(model_save_dir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"decoder_model_{suffix}.pth"
+    save_path = os.path.join(model_save_dir, filename)
     
-    torch.save({
+    checkpoint = {
         "decoder_state_dict": decoder.state_dict(),
         "token_embedding_state_dict": token_embedding.state_dict(),
-        "output_projection_state_dict": output_projection.state_dict()
-    }, os.path.join(model_save_dir, f"decoder_model.pth"))
-    print(f"Final model saved at: {model_save_dir}/decoder_model.pth")
+        "output_projection_state_dict": output_projection.state_dict(),
+    }
+    if bleu_score_to_save is not None:
+        checkpoint["bleu_score"] = bleu_score_to_save
+
+    torch.save(checkpoint, save_path)
+    print(f"Final model saved at: {save_path}")
+
 
 def generate_caption(image_feature, decoder, token_embedding, output_projection, tokenizer, max_length=50, temperature=0.7):
     """Generate caption with improved decoding strategy."""
@@ -394,32 +470,35 @@ def generate_caption(image_feature, decoder, token_embedding, output_projection,
         return caption
 
 
-# Training
-train_decoder(
-    decoder=decoder,
-    dataloader=train_loader,
-    optimizer=optimizer,
-    scheduler=scheduler,
-    device=device,
-    num_epochs=num_epochs
-)
+if __name__ == "__main__":
 
-# Generate sample captions
-print("\nGenerated captions on training examples:")
-for i in range(5):
-    sample_feature = image_features[i]
-    caption = generate_caption(
-        image_feature=sample_feature,
+    # Training
+    train_decoder(
         decoder=decoder,
-        token_embedding=token_embedding,
-        output_projection=output_projection,
-        tokenizer=tokenizer,
-        temperature=0.7
+        dataloader=train_loader,
+        optimizer=optimizer,
+        scheduler=scheduler,
+        device=device,
+        best_bleu=best_bleu,
+        num_epochs=num_epochs
     )
-    sample_id = captions[i]
-    real_caption = lookup_table.get(sample_id, "UNKNOWN")
-    print(f"[{i}] Generated: {caption}")
-    print(f"[{i}] Original: {real_caption}")
+
+    # Generate sample captions
+    print("\nGenerated captions on training examples:")
+    for i in range(5):
+        sample_feature = image_features[i]
+        caption = generate_caption(
+            image_feature=sample_feature,
+            decoder=decoder,
+            token_embedding=token_embedding,
+            output_projection=output_projection,
+            tokenizer=tokenizer,
+            temperature=0.7
+        )
+        sample_id = captions[i]
+        real_caption = lookup_table.get(sample_id, "UNKNOWN")
+        print(f"[{i}] Generated: {caption}")
+        print(f"[{i}] Original: {real_caption}")
 
 
 # Tensorboard: tensorboard --logdir=runs_decoder

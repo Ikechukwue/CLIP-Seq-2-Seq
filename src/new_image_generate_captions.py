@@ -11,7 +11,7 @@ from decoder_layer import DecoderLayer
 import torch.nn as nn
 
 image_path = "/home/proj25gr4/CLIP/data/test_images"   # TODO Path to the image directory, modify as needed
-decoder_model_path = "/home/proj25gr4/"  # TODO Path to the decoder model, modify as needed
+decoder_model_path = decoder_model_path = "/home/proj25gr4/proj25gr4/src/models/decoder_model_best.pth"
 clip_model_path = "/home/proj25gr4/models/best.pth"     # first model
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 

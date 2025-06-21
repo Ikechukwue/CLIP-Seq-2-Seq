@@ -2,7 +2,7 @@ import torch
 from torch.utils.data import Dataset
 import sys
 sys.path.append("/home/proj25gr4/CLIP")
-from clip.simple_tokenizer import 
+from clip.simple_tokenizer import SimpleTokenizer
 
 
 
