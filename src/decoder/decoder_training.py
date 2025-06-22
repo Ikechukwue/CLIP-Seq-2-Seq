@@ -14,9 +14,8 @@ import warnings
 warnings.filterwarnings("ignore", message="You are using `torch.load` with `weights_only=False`")
 import pandas as pd
 from sklearn.model_selection import train_test_split
-sys.path.append("/home/proj25gr4/proj25gr4/src")
 from early_stopping import EarlyStopper
-from torch.utils.tensorboard.writer import SummaryWriter
+from torch.utils.tensorboard import SummaryWriter
 
 # Load data
 data_path = "/home/proj25gr4/proj25gr4/src/data/clip_embeddings.pth"
@@ -83,7 +82,6 @@ tokenizer = SimpleTokenizer()
 token_embedding = nn.Embedding(vocab_size, embedding_dim, padding_idx=0).to(device)
 
 # Initialize token embedding with CLIP's text encoder embeddings
-clip_model = None  # Initialize to None in case loading fails
 try:
     clip_model = CLIP(
         embed_dim=512,
@@ -120,14 +118,11 @@ if os.path.exists(DECODER_BEST_MODEL_PATH):
     print(f"Loaded best BLEU score from previous model: {best_bleu:.4f}")
 
 # Initialize output projection with CLIP's text projection (transposed)
-if clip_model is not None:
-    try:
-        with torch.no_grad():
-            output_projection.weight.copy_(clip_model.token_embedding.weight.T)
-        print("Initialized output projection with CLIP weights")
-    except:
-        print("Could not load CLIP weights for output projection, using random initialization")
-else:
+try:
+    with torch.no_grad():
+        output_projection.weight.copy_(clip_model.token_embedding.weight.T)
+    print("Initialized output projection with CLIP weights")
+except:
     print("Using random initialization for output projection")
 
 # Optimizer and Loss
@@ -181,11 +176,9 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
     decoder.eval()
     total_loss = 0
     total_bleu = 0
-    num_bleu_examples = 0
     total_correct = 0
     total_tokens = 0
     total_length = 0
-    total_samples = 0
     num_batches = 0
 
     sos_token = tokenizer.encoder["<|startoftext|>"]
@@ -227,7 +220,6 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
                 tgt_text = tokenizer.decode(tgt_tokens)
 
                 total_bleu += compute_bleu(pred_text, tgt_text)
-                num_bleu_examples += 1 
 
             # Token-wise accuracy
             # Flatten the predictions and targets for token-level comparison
@@ -251,13 +243,12 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
             # Accumulate totals across all batches
             total_correct += correct_predictions_batch
             total_tokens += num_non_pad_tokens_batch
-            total_samples += batch_size
 
         num_batches += 1
 
 # calculate average metrics per epoch
-    avg_loss = total_loss / total_samples if total_samples else float('inf')
-    avg_bleu = total_bleu / num_bleu_examples if num_bleu_examples else 0.0
+    avg_loss = total_loss / num_batches if num_batches else float('inf')
+    avg_bleu = total_bleu / num_batches if num_batches else 0.0
     avg_accuracy = total_correct / total_tokens if total_tokens else 0.0
     avg_length = total_length / (len(val_loader.dataset) or 1)
 
@@ -269,22 +260,15 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
 
     return avg_loss, avg_bleu, avg_accuracy, avg_length
 
-# Train the decoder
+# Evaluating the decoder
 def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0.0, num_epochs=10):
     print("Start Training\n")
     decoder.train()
-
-    # initialize values
-    avg_loss = float('inf')
-    val_loss = float('inf')
-    val_acc = 0.0
-    val_len = 0.0
-
     
     for epoch in range(num_epochs):
         decoder.train()
         total_loss = 0.0
-        total_samples = 0
+        num_batches = 0
 
         for batch in dataloader:
             if batch is None:
@@ -328,11 +312,11 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0
             )
             
             optimizer.step()
-            total_loss += loss.item() * batch_size
-            total_samples += batch_size
+            total_loss += loss.item()
+            num_batches += 1
         # Could implement early stopping based on validation loss here
         scheduler.step()
-        avg_loss = total_loss / total_samples if total_samples > 0 else 0
+        avg_loss = total_loss / num_batches if num_batches > 0 else 0
         current_lr = scheduler.get_last_lr()[0]
 
         val_loss, val_bleu, val_acc, val_len = evaluate(
