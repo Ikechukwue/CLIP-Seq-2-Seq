@@ -14,6 +14,7 @@ import warnings
 warnings.filterwarnings("ignore", message="You are using `torch.load` with `weights_only=False`")
 import pandas as pd
 from sklearn.model_selection import train_test_split
+from early_stopping import EarlyStopper
 from torch.utils.tensorboard import SummaryWriter
 
 # Load data
@@ -136,6 +137,9 @@ optimizer = torch.optim.AdamW(
 
 # Add learning rate scheduler
 scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=15, gamma=0.8)
+
+# Add early stopping
+early_stopper = EarlyStopper(patience=5, mode='max', threshold=0.01)
 
 # Tensorboard Parameters
 runs_dir = "/home/proj25gr4/proj25gr4/runs_decoder"
@@ -335,14 +339,25 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0
         writer.add_scalar("Metrics/Accuracy", val_acc, epoch)
         writer.add_scalar("Metrics/AvgCaptionLength", val_len, epoch)
 
+        # Early stopping
+        early_stopper.step(val_bleu)
+
         # save model if bleu score improves
-        if val_bleu > best_bleu:
+        if early_stopper.is_best():
             best_bleu = val_bleu
             save_final_model(decoder, token_embedding, output_projection, suffix="best", bleu_score_to_save=best_bleu)
+            print(f"New best model saved at epoch {epoch+1} with BLEU: {val_bleu:.4f}")
 
         # Save checkpoint every 5 epochs
         if (epoch + 1) % 5 == 0:
             save_checkpoint(decoder, token_embedding, output_projection, epoch + 1, avg_loss, best_bleu)
+
+        if early_stopper.early_stop:
+            print(f"Early stopping triggered at epoch {epoch+1}")
+            break
+       
+    
+
     
     # Final evaluation on test set
     test_loss, test_bleu, test_acc, test_len = evaluate(

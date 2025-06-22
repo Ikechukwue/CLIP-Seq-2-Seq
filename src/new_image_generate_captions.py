@@ -10,6 +10,8 @@ from decoder import CaptionDecoder
 from decoder_layer import DecoderLayer
 import torch.nn as nn
 
+# TODO Muss noch angepasst werden
+
 image_path = "/home/proj25gr4/CLIP/data/test_images"   # TODO Path to the image directory, modify as needed
 decoder_model_path = decoder_model_path = "/home/proj25gr4/proj25gr4/src/models/decoder_model_best.pth"
 clip_model_path = "/home/proj25gr4/models/best.pth"     # first model
