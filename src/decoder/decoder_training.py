@@ -14,8 +14,11 @@ import warnings
 warnings.filterwarnings("ignore", message="You are using `torch.load` with `weights_only=False`")
 import pandas as pd
 from sklearn.model_selection import train_test_split
+sys.path.append("/home/proj25gr4/proj25gr4/src")
 from early_stopping import EarlyStopper
-from torch.utils.tensorboard import SummaryWriter
+from torch.utils.tensorboard.writer import SummaryWriter
+import evaluate
+
 
 # Load data
 data_path = "/home/proj25gr4/proj25gr4/src/data/clip_embeddings.pth"
@@ -36,7 +39,7 @@ lookup_table = {row['sample_id']: row['caption'] for _, row in df.iterrows()}
 context_length = 77
 vocab_size = 49408
 embedding_dim = 512
-num_epochs = 30
+num_epochs = 5
 batch_size = 128
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 best_bleu = 0.0
@@ -82,6 +85,7 @@ tokenizer = SimpleTokenizer()
 token_embedding = nn.Embedding(vocab_size, embedding_dim, padding_idx=0).to(device)
 
 # Initialize token embedding with CLIP's text encoder embeddings
+clip_model = None
 try:
     clip_model = CLIP(
         embed_dim=512,
@@ -96,11 +100,17 @@ try:
         transformer_layers=12
     )
     clip_checkpoint = torch.load(CLIP_MODEL_PATH)
+    print(clip_checkpoint.keys())
     clip_model.load_state_dict(clip_checkpoint)
+
+    print(clip_checkpoint['token_embedding.weight'].shape)
+    print(token_embedding.weight.shape)
     
     # Copy CLIP's token embeddings
     with torch.no_grad():
-        token_embedding.weight.copy_(clip_model.token_embedding.weight)
+        #token_embedding.weight.copy_(clip_model.token_embedding.weight)
+        token_embedding.weight.data.copy_(clip_checkpoint['token_embedding.weight'])
+        print("Token embedding initialized:", torch.allclose(token_embedding.weight, clip_model.token_embedding.weight))
     print("Initialized token embeddings with CLIP weights")
 except:
     print("Could not load CLIP weights, using random initialization")
@@ -115,15 +125,18 @@ if os.path.exists(DECODER_BEST_MODEL_PATH):
     token_embedding.load_state_dict(checkpoint["token_embedding_state_dict"])
     output_projection.load_state_dict(checkpoint["output_projection_state_dict"])
     print("Loaded decoder model weights from previous best model.")
-    print(f"Loaded best BLEU score from previous model: {best_bleu:.4f}")
+    print(f"Loaded best BLEU score from previous model: {best_bleu:.4f}") 
 
 # Initialize output projection with CLIP's text projection (transposed)
-try:
-    with torch.no_grad():
-        output_projection.weight.copy_(clip_model.token_embedding.weight.T)
-    print("Initialized output projection with CLIP weights")
-except:
-    print("Using random initialization for output projection")
+if clip_model is not None:
+    try:
+        with torch.no_grad():
+            output_projection.weight.copy_(clip_model.token_embedding.weight.T)
+        print("Initialized output projection with CLIP weights")
+    except:
+        print("Using random initialization for output projection")
+else:
+    print("CLIP model not loaded, using random initialization for output projection")
 
 # Optimizer and Loss
 loss_fn = nn.CrossEntropyLoss(ignore_index=0)
@@ -139,7 +152,7 @@ optimizer = torch.optim.AdamW(
 scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=15, gamma=0.8)
 
 # Add early stopping
-early_stopper = EarlyStopper(patience=5, mode='max', threshold=0.01)
+early_stopper = EarlyStopper(patience=10, mode='max', threshold=0.01) #TODO evtl Loss / Accuracy / Bleu -> je nachdem ab wann overfitting
 
 # Tensorboard Parameters
 runs_dir = "/home/proj25gr4/proj25gr4/runs_decoder"
@@ -153,7 +166,8 @@ def generate_causal_mask(seq_len: int, device: torch.device):
     mask = torch.triu(torch.full((seq_len, seq_len), float('-inf')), diagonal=1)
     return mask.to(device)
 
-# Bilingual Evaluation Understudy: how similar the generated captions are to the real captions
+# Bilingual Evaluation Understudy: how similar the generated captions are to the real captions 
+# TODO import package for BLEU score calculation
 def compute_bleu(pred_text, target_text):
     """
     Simple unigram BLEU score: proportion of predicted tokens that appear in the target.
@@ -172,14 +186,19 @@ def compute_bleu(pred_text, target_text):
     precision = overlap / len(pred_tokens)
     return precision
 
-def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, tokenizer, writer=None, epoch=None):
+def evaluate_model(decoder, token_embedding, output_projection, val_loader, loss_fn, tokenizer, writer=None, epoch=None):
     decoder.eval()
     total_loss = 0
     total_bleu = 0
+    bleu_metric = evaluate.load("bleu")
     total_correct = 0
     total_tokens = 0
     total_length = 0
     num_batches = 0
+
+    # Tokenlists for BLEU score calculation
+    all_predictions = []
+    all_references = []
 
     sos_token = tokenizer.encoder["<|startoftext|>"]
     eos_token = tokenizer.encoder["<|endoftext|>"]
@@ -188,6 +207,8 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
         for batch in val_loader:
             if batch is None:
                 continue
+
+            
 
             image_features = batch['image_features'].unsqueeze(1).to(device)
             input_tokens = batch['input_tokens'].to(device)
@@ -219,7 +240,8 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
                 pred_text = tokenizer.decode(pred_tokens)   
                 tgt_text = tokenizer.decode(tgt_tokens)
 
-                total_bleu += compute_bleu(pred_text, tgt_text)
+                all_predictions.append(pred_text)
+                all_references.append([tgt_text])
 
             # Token-wise accuracy
             # Flatten the predictions and targets for token-level comparison
@@ -248,11 +270,25 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
 
 # calculate average metrics per epoch
     avg_loss = total_loss / num_batches if num_batches else float('inf')
-    avg_bleu = total_bleu / num_batches if num_batches else 0.0
+    #avg_bleu = total_bleu / num_batches if num_batches else 0.0
+    #bleu_result = bleu_metric.compute(predictions=all_predictions, references=all_references)
+    
+    # Filter out empty predictions and their references
+    filtered_predictions = []
+    filtered_references = []
+    for pred, ref in zip(all_predictions, all_references):
+        if pred and pred.strip() and ref and ref[0] and ref[0].strip():  # für Strings
+            filtered_predictions.append(pred)
+            filtered_references.append(ref)
+
+    # Dann BLEU berechnen:
+    bleu_result = bleu_metric.compute(predictions=filtered_predictions, references=filtered_references)  
+    avg_bleu = bleu_result["bleu"] if bleu_result is not None and "bleu" in bleu_result else 0.0
+    
     avg_accuracy = total_correct / total_tokens if total_tokens else 0.0
     avg_length = total_length / (len(val_loader.dataset) or 1)
 
-    # Optional logging
+    # Tensorboard logging
     if writer and epoch is not None:
         writer.add_scalar("Metrics/BLEU", avg_bleu, epoch)
         writer.add_scalar("Metrics/Accuracy", avg_accuracy, epoch)
@@ -264,6 +300,11 @@ def evaluate(decoder, token_embedding, output_projection, val_loader, loss_fn, t
 def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0.0, num_epochs=10):
     print("Start Training\n")
     decoder.train()
+
+    avg_loss = float('inf')
+    val_loss = float('inf')
+    val_len = 0.0
+    val_acc = 0.0
     
     for epoch in range(num_epochs):
         decoder.train()
@@ -319,7 +360,7 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0
         avg_loss = total_loss / num_batches if num_batches > 0 else 0
         current_lr = scheduler.get_last_lr()[0]
 
-        val_loss, val_bleu, val_acc, val_len = evaluate(
+        val_loss, val_bleu, val_acc, val_len = evaluate_model(
                             decoder,
                             token_embedding,
                             output_projection,
@@ -360,7 +401,7 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0
 
     
     # Final evaluation on test set
-    test_loss, test_bleu, test_acc, test_len = evaluate(
+    test_loss, test_bleu, test_acc, test_len = evaluate_model(
         decoder, token_embedding, output_projection, test_loader, loss_fn, tokenizer=tokenizer
         )
 

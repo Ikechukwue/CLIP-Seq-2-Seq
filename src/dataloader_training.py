@@ -11,7 +11,7 @@ import warnings
 warnings.filterwarnings("ignore", message="Palette images with Transparency expressed in bytes should be converted to RGBA images")
 sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
-from torch.utils.tensorboard import SummaryWriter
+from torch.utils.tensorboard.writer import SummaryWriter
 from early_stopping import EarlyStopper
 from datetime import datetime
 import os
@@ -102,6 +102,13 @@ writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
 
 print("Start Training\n")
 epochs = 1
+
+mean_loss = float('inf')
+mean_cosine_sim_epoch = 0.0
+epoch_recall_i2t = 0.0
+epoch_recall_t2i = 0.0
+epoch_recall_i2t_5 = 0.0
+epoch_recall_t2i_5 = 0.0
 
 for epoch in range(epochs):
     model.train()
@@ -296,5 +303,4 @@ writer.add_hparams(
 
 writer.close()
 
-# TODO embeddings speichern??
 # start Tensorboard; Terminal: tensorboard --logdir=/home/proj25gr4/proj25gr4/runs

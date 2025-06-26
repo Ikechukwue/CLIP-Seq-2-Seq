@@ -10,11 +10,9 @@ from decoder import CaptionDecoder
 from decoder_layer import DecoderLayer
 import torch.nn as nn
 
-# TODO Muss noch angepasst werden
-
 image_path = "/home/proj25gr4/CLIP/data/test_images"   # TODO Path to the image directory, modify as needed
 decoder_model_path = decoder_model_path = "/home/proj25gr4/proj25gr4/src/models/decoder_model_best.pth"
-clip_model_path = "/home/proj25gr4/models/best.pth"     # first model
+clip_model_path = "/home/proj25gr4/models/best.pth"     # first model/encoder
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 context_length = 77
@@ -154,8 +152,14 @@ for fname in os.listdir(image_path):
         continue
 
     full_path = os.path.join(image_path, fname)     # Construct full path to the image file
-    image = Image.open(full_path).convert("RGB")    # Open image and convert to RGB
-    image_tensor = preprocess(image)                # Preprocess the image into a tensor
+    try:
+        image = Image.open(full_path).convert("RGB")     #Open image and convert to RGB
+        image_tensor = preprocess(image)                # Preprocess the image into a tensor
+
+    except Exception as e:
+        print(f"Error while loading {fname}: {e}")
+        continue
+
 
     caption = generate_caption(image_tensor)        # Generate caption for the image
     print(f"{fname} --> {caption}")                 # Print the filename and its generated caption
