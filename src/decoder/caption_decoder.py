@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import copy
-from decoder_layer import DecoderLayer
+from decoder.decoder_layer import DecoderLayer
 
 class CaptionDecoder(nn.Module):
     def __init__(self, layer: DecoderLayer, n_layers: int):
@@ -10,7 +10,7 @@ class CaptionDecoder(nn.Module):
         self.layers = nn.ModuleList([copy.deepcopy(layer) for _ in range(n_layers)])
         self.norm = nn.LayerNorm(layer.size)
         
-    def forward(self, x: torch.Tensor, memory: torch.Tensor, src_mask: torch.Tensor = None, tgt_mask: torch.Tensor = None):
+    def forward(self, x: torch.Tensor, memory: torch.Tensor, src_mask: torch.Tensor, tgt_mask: torch.Tensor):
         # Pass through each decoder layer
         for layer in self.layers:
             x = layer(x=x, mask=tgt_mask, src=memory, src_mask=src_mask)

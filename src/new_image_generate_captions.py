@@ -6,11 +6,11 @@ import sys
 sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
 from clip.simple_tokenizer import SimpleTokenizer
-from decoder import CaptionDecoder
-from decoder_layer import DecoderLayer
+from decoder.decoder import CaptionDecoder
+from decoder.decoder_layer import DecoderLayer
 import torch.nn as nn
 
-image_path = "/home/proj25gr4/CLIP/data/test_images"   # TODO Path to the image directory, modify as needed
+image_path = "/home/proj25gr4/proj25gr4/src/data/new_images_input"
 decoder_model_path = decoder_model_path = "/home/proj25gr4/proj25gr4/src/models/decoder_model_best.pth"
 clip_model_path = "/home/proj25gr4/models/best.pth"     # first model/encoder
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

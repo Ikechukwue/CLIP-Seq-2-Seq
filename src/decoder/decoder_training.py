@@ -5,9 +5,6 @@ import sys
 sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
 from clip.simple_tokenizer import SimpleTokenizer
-from decoder_layer import DecoderLayer
-from decoder import CaptionDecoder
-from decoder_dataset import DecoderDataset, decoder_collate
 import os
 from datetime import datetime
 import warnings
@@ -16,6 +13,9 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 sys.path.append("/home/proj25gr4/proj25gr4/src")
 from early_stopping import EarlyStopper
+from decoder_layer import DecoderLayer
+from caption_decoder import CaptionDecoder
+from decoder_dataset import DecoderDataset, decoder_collate
 from torch.utils.tensorboard.writer import SummaryWriter
 import evaluate
 
@@ -39,7 +39,7 @@ lookup_table = {row['sample_id']: row['caption'] for _, row in df.iterrows()}
 context_length = 77
 vocab_size = 49408
 embedding_dim = 512
-num_epochs = 5
+num_epochs = 50
 batch_size = 128
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 best_bleu = 0.0
@@ -100,20 +100,16 @@ try:
         transformer_layers=12
     )
     clip_checkpoint = torch.load(CLIP_MODEL_PATH)
-    print(clip_checkpoint.keys())
     clip_model.load_state_dict(clip_checkpoint)
-
-    print(clip_checkpoint['token_embedding.weight'].shape)
-    print(token_embedding.weight.shape)
     
     # Copy CLIP's token embeddings
     with torch.no_grad():
-        #token_embedding.weight.copy_(clip_model.token_embedding.weight)
-        token_embedding.weight.data.copy_(clip_checkpoint['token_embedding.weight'])
-        print("Token embedding initialized:", torch.allclose(token_embedding.weight, clip_model.token_embedding.weight))
+        token_embedding.weight.copy_(clip_model.token_embedding.weight).to(device)
+        #token_embedding.weight.data.copy_(clip_checkpoint['token_embedding.weight']).to(device)
     print("Initialized token embeddings with CLIP weights")
-except:
+except Exception as e:
     print("Could not load CLIP weights, using random initialization")
+    print(e)
 
 output_projection = nn.Linear(embedding_dim, vocab_size).to(device)
 
@@ -149,10 +145,10 @@ optimizer = torch.optim.AdamW(
 )
 
 # Add learning rate scheduler
-scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=15, gamma=0.8)
+scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.8)
 
 # Add early stopping
-early_stopper = EarlyStopper(patience=10, mode='max', threshold=0.01) #TODO evtl Loss / Accuracy / Bleu -> je nachdem ab wann overfitting
+early_stopper = EarlyStopper(patience=10, mode='max', threshold=0.01) 
 
 # Tensorboard Parameters
 runs_dir = "/home/proj25gr4/proj25gr4/runs_decoder"
@@ -273,17 +269,24 @@ def evaluate_model(decoder, token_embedding, output_projection, val_loader, loss
     #avg_bleu = total_bleu / num_batches if num_batches else 0.0
     #bleu_result = bleu_metric.compute(predictions=all_predictions, references=all_references)
     
-    # Filter out empty predictions and their references
+    # Dann BLEU berechnen:
     filtered_predictions = []
     filtered_references = []
     for pred, ref in zip(all_predictions, all_references):
-        if pred and pred.strip() and ref and ref[0] and ref[0].strip():  # für Strings
+        if pred and pred.strip() and ref and ref[0] and ref[0].strip():
             filtered_predictions.append(pred)
             filtered_references.append(ref)
 
-    # Dann BLEU berechnen:
-    bleu_result = bleu_metric.compute(predictions=filtered_predictions, references=filtered_references)  
-    avg_bleu = bleu_result["bleu"] if bleu_result is not None and "bleu" in bleu_result else 0.0
+    if len(filtered_predictions) == 0:
+        avg_bleu = 0.0
+    else:
+        bleu_result = bleu_metric.compute(predictions=filtered_predictions, references=filtered_references)
+        if bleu_result is not None and "bleu" in bleu_result:
+            avg_bleu = bleu_result["bleu"] 
+        else:
+            avg_bleu = 0.0
+            print("Bleu calculation failed, setting avg_bleu to 0.0")
+
     
     avg_accuracy = total_correct / total_tokens if total_tokens else 0.0
     avg_length = total_length / (len(val_loader.dataset) or 1)
@@ -542,7 +545,7 @@ if __name__ == "__main__":
     # Generate sample captions
     print("\nGenerated captions on training examples:")
     for i in range(5):
-        sample_feature = image_features[i]
+        sample_feature = image_features[i].to(device)
         caption = generate_caption(
             image_feature=sample_feature,
             decoder=decoder,
