@@ -4,7 +4,8 @@ import argparse
 import pandas as pd
 from tqdm import tqdm
 from torch.utils.data import DataLoader, default_collate
-
+import warnings
+warnings.filterwarnings("ignore", message="Palette images with Transparency expressed in bytes should be converted to RGBA images")
 from dataset import CustomDataset
 from clip.model import CLIP
 
@@ -80,10 +81,17 @@ def save_embeddings(features, captions, output_path):
 
 
 def main():
-    model_path = "/home/proj25gr4/proj25gr4/models/best.pth"
-    parquet_path = "./data/cleaned_bear.parquet"
+
+    test = True # I did this just to test things out with different trained models
+    if test is True:
+        model_path = "/home/proj25gr4/proj25gr4/src/test/best.pth"
+        output_path = "/home/proj25gr4/proj25gr4/src/test/clip_embeddings.pth"
+    else:
+        model_path = "/home/proj25gr4/proj25gr4/models/best.pth"
+        output_path = "/home/proj25gr4/proj25gr4/src/data/clip_embeddings.pth"
+    parquet_path = "/home/proj25gr4/proj25gr4/src/data/cleaned_bear.parquet"
     image_dir = "/data/langer/LAION/laion/images"
-    output_path = "/home/proj25gr4/proj25gr/data/clip_embeddings.pth"
+    
     
 
     device = "cuda" if torch.cuda.is_available() else "cpu"

@@ -159,29 +159,36 @@ class CustomDataset(Dataset):
     
 
         
-    def tokenize(self, texts, context_length= 77, truncate = True):   # context length = max number of tokens for one caption (Number from CLIP); truncate = cut them off after > 77 tokens
-        
+    def tokenize(self, texts, context_length=77, truncate=True, max_tokens=None):
         if isinstance(texts, str): 
-                texts = [texts] # list of captions
+            texts = [texts]
 
-        sot_token = self.tokenizer.encoder["<|startoftext|>"]   # get first token/sot from CLIP tokenizer
-        eot_token = self.tokenizer.encoder["<|endoftext|>"] # last token
+        sot_token = self.tokenizer.encoder["<|startoftext|>"]
+        eot_token = self.tokenizer.encoder["<|endoftext|>"]
 
-        all_tokens = [[sot_token] + self.tokenizer.encode(text) + [eot_token] for text in texts] # convert text into list of token-IDs
+        all_tokens = []
+        for text in texts:
+            tokens = self.tokenizer.encode(text)
+            
+            # hier nur Inhalte kürzen
+            if max_tokens is not None:
+                tokens = tokens[:max_tokens - 2]  # -2 für SOT und EOT
+            
+            all_tokens.append([sot_token] + tokens + [eot_token])
 
-        if version.parse(torch.__version__) < version.parse("1.8.0"):   # check Torch Version
-            result = torch.zeros(len(all_tokens), context_length, dtype=torch.long) # tensor full of 0s, same length (77) for all tokens
+        if version.parse(torch.__version__) < version.parse("1.8.0"):
+            result = torch.zeros(len(all_tokens), context_length, dtype=torch.long)
         else:
             result = torch.zeros(len(all_tokens), context_length, dtype=torch.int)
 
-        for i, tokens in enumerate(all_tokens): # insert tokens and if necessary cut them off
+        for i, tokens in enumerate(all_tokens):
             if len(tokens) > context_length:
-                if truncate:    # if truncate = True
-                    tokens = tokens[:context_length]    # cut off if too long
-                    tokens[-1] = eot_token  # end token as the last one
+                if truncate:
+                    tokens = tokens[:context_length]
+                    tokens[-1] = eot_token
                 else:
                     raise RuntimeError(f"Input {texts[i]} is too long for context length {context_length}")
-            result[i, :len(tokens)] = torch.tensor(tokens)  # fill 0 tensor with tokens (Padding)
+            result[i, :len(tokens)] = torch.tensor(tokens)
 
         return result
 

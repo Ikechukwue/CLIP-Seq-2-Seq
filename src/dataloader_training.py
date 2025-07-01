@@ -17,9 +17,13 @@ from datetime import datetime
 import os
 from sklearn.model_selection import train_test_split
 
-base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-os.makedirs(os.path.join(base_dir, "models"), exist_ok=True)
-model_path = os.path.join(base_dir, "models", "best.pth")
+test = True # Set to True for trying new things out 
+if test is True:
+    model_path = "/home/proj25gr4/proj25gr4/src/test/best.pth"
+else:
+    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    os.makedirs(os.path.join(base_dir, "models"), exist_ok=True)
+    model_path = os.path.join(base_dir, "models", "best.pth")
 
 
 
@@ -91,7 +95,7 @@ model = CLIP(
     transformer_layers=12
 ).to(device)
 
-optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5, weight_decay=0.2)
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4, weight_decay=0.05)
 stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
 lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
 timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -101,7 +105,7 @@ writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
 
 
 print("Start Training\n")
-epochs = 1
+epochs = 30
 
 mean_loss = float('inf')
 mean_cosine_sim_epoch = 0.0
@@ -128,6 +132,8 @@ for epoch in range(epochs):
         images, tokens, ids = batch
         images = images.to(device)
         tokens = tokens.to(device)
+        # to cut the crap out of the captions 
+        #tokens = tokens[:, :20]  # keep only first 20 tokens per caption
 
         # Feature extraction
         image_features = model.encode_image(images)
@@ -196,7 +202,8 @@ for epoch in range(epochs):
             images, tokens, ids = batch
             images = images.to(device)
             tokens = tokens.to(device)
-
+            # to cut the crap out of the captions
+            #tokens = tokens[:, :20]  # keep only first 20 tokens per caption
             image_features = model.encode_image(images)
             text_features = model.encode_text(tokens)
 

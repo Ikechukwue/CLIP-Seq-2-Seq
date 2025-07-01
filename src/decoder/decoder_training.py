@@ -26,6 +26,12 @@ saved = torch.load(data_path)
 image_features = saved['image_features']
 captions = saved['captions']
 
+# FOR TESTING: Load text embeddings 
+#text_emb_path = "/home/proj25gr4/proj25gr4/src/data/clip_text_embeddings.pth"
+#text_emb_saved = torch.load(text_emb_path)
+#text_features = text_emb_saved['text_features'] 
+
+
 # paths
 CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/models/best.pth"
 DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/decoder_model_best.pth"
@@ -110,6 +116,7 @@ try:
 except Exception as e:
     print("Could not load CLIP weights, using random initialization")
     print(e)
+
 
 output_projection = nn.Linear(embedding_dim, vocab_size).to(device)
 
@@ -531,7 +538,7 @@ def generate_caption(image_feature, decoder, token_embedding, output_projection,
 
 if __name__ == "__main__":
 
-    # Training
+    """ # Training
     train_decoder(
         decoder=decoder,
         dataloader=train_loader,
@@ -540,11 +547,12 @@ if __name__ == "__main__":
         device=device,
         best_bleu=best_bleu,
         num_epochs=num_epochs
-    )
+    )  """
 
     # Generate sample captions
     print("\nGenerated captions on training examples:")
-    for i in range(5):
+    for i in range(10):
+        #sample_feature = image_features[i].to(device)
         sample_feature = image_features[i].to(device)
         caption = generate_caption(
             image_feature=sample_feature,
