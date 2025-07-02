@@ -6,7 +6,7 @@ from tqdm import tqdm
 from torch.utils.data import DataLoader, default_collate
 import warnings
 warnings.filterwarnings("ignore", message="Palette images with Transparency expressed in bytes should be converted to RGBA images")
-from dataset import CustomDataset
+from proj25gr4.src.universal_general.dataset import CustomDataset
 from clip.model import CLIP
 
 
@@ -76,8 +76,8 @@ def save_embeddings(features, captions, output_path):
         "image_features": features,
         "captions": captions
     }, output_path)
-    print(f"✅ Embeddings saved to: {output_path}")
-    print(f"📦 Features shape: {features.shape}, Captions count: {len(captions)}")
+    print(f"Embeddings saved to: {output_path}")
+    print(f"Features shape: {features.shape}, Captions count: {len(captions)}")
 
 
 def main():

@@ -1,5 +1,5 @@
 from torch.utils.data import DataLoader, default_collate
-from dataset import CustomDataset
+from proj25gr4.src.universal_general.dataset import CustomDataset
 import pandas as pd
 import torch
 import sys
@@ -12,7 +12,7 @@ warnings.filterwarnings("ignore", message="Palette images with Transparency expr
 sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
 from torch.utils.tensorboard.writer import SummaryWriter
-from early_stopping import EarlyStopper
+from proj25gr4.src.universal_general.early_stopping import EarlyStopper
 from datetime import datetime
 import os
 from sklearn.model_selection import train_test_split

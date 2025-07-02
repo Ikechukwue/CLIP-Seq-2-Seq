@@ -1,2 +1,4 @@
 /models/
 *.pth
+/runs_decoder/
+/runs_encoder/

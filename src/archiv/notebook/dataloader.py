@@ -1,6 +1,6 @@
 from torch.utils.data import DataLoader
 from torch.utils.data import default_collate
-from dataset import CustomDataset
+from proj25gr4.src.universal_general.dataset import CustomDataset
 import pandas as pd
 import torch
 import sys

@@ -12,7 +12,7 @@ warnings.filterwarnings("ignore", message="You are using `torch.load` with `weig
 import pandas as pd
 from sklearn.model_selection import train_test_split
 sys.path.append("/home/proj25gr4/proj25gr4/src")
-from early_stopping import EarlyStopper
+from proj25gr4.src.universal_general.early_stopping import EarlyStopper
 from decoder_layer import DecoderLayer
 from caption_decoder import CaptionDecoder
 from decoder_dataset import DecoderDataset, decoder_collate
