@@ -134,7 +134,7 @@ writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
 
 
 print("Start Training\n")
-epochs = 30
+epochs = 60
 
 mean_loss = float('inf')
 mean_cosine_sim_epoch = 0.0
