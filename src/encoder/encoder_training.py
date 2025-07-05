@@ -22,7 +22,7 @@ from sklearn.model_selection import train_test_split
 
 test = True # Set to True for trying new things out 
 if test is True:
-    output_dir = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0704_token36_filtered"  
+    output_dir = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented"  
     model_path = os.path.join(output_dir, "best_encoder.pth")
     checkpoint_dir = os.path.join(output_dir, "checkpoints_encoder")
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -44,9 +44,9 @@ df_train, df_temp = train_test_split(df, test_size=0.2, random_state=42)
 df_val, df_test = train_test_split(df_temp, test_size=0.5, random_state=42)
 
 # Create Dataset instances
-dataset_train = CustomDataset(df_train, "/data/langer/LAION/laion/images", cleaned=True)
-dataset_val = CustomDataset(df_val, "/data/langer/LAION/laion/images", cleaned=True)
-dataset_test = CustomDataset(df_test, "/data/langer/LAION/laion/images", cleaned=True)
+dataset_train = CustomDataset(df_train, "/data/langer/LAION/laion/images", cleaned=True, augment=True)
+dataset_val = CustomDataset(df_val, "/data/langer/LAION/laion/images", cleaned=True, augment=False)
+dataset_test = CustomDataset(df_test, "/data/langer/LAION/laion/images", cleaned=True, augment=False)
 
 def custom_collate(batch):
     batch = [item for item in batch if item is not None]
@@ -102,6 +102,31 @@ model = CLIP(
 optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5, weight_decay=0.15)
 stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
 lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
+
+start_epoch = 0 # Start-Epoche für das Training
+load_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/best_encoder.pth" # Pfad zum zu ladenden Modell
+
+if os.path.exists(load_path):
+    print(f"Load Mdel, Optimizer and Scheduler from: {load_path}")
+    checkpoint = torch.load(load_path, map_location=device)
+    
+    model.load_state_dict(checkpoint['model_state_dict'])
+    optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+    lr_scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+    start_epoch = checkpoint['epoch']
+    
+    if 'early_stopper_state_dict' in checkpoint:
+        stopper = EarlyStopper.from_state_dict(checkpoint['early_stopper_state_dict'])
+        print("EarlyStopper state loaded.")
+    else:
+        print("EarlyStopper state not found in checkpoint. Initializing new.")
+
+    print(f"Model successfully loaded. Starting training from epoch {start_epoch + 1}.")
+else:
+    print(f"No checkpoint found at {load_path}. Starting training from scratch.")
+
+
+
 timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 runs_dir = "/home/proj25gr4/proj25gr4/runs"
 log_name = f"test_bs{dataloader_train.batch_size}_lr{optimizer.param_groups[0]['lr']}_{timestamp}"
@@ -118,7 +143,7 @@ epoch_recall_t2i = 0.0
 epoch_recall_i2t_5 = 0.0
 epoch_recall_t2i_5 = 0.0
 
-for epoch in range(epochs):
+for epoch in range(start_epoch, epochs):
     model.train()
     loss_sum = 0.0
     cosine_sim_sum = 0.0
@@ -281,9 +306,15 @@ for epoch in range(epochs):
 
     # save model checkpoint if loss is lower than previous best
     if stopper.is_best():
-        torch.save(model.state_dict(), model_path)
+        torch.save({
+            'model_state_dict': model.state_dict(),
+            'optimizer_state_dict': optimizer.state_dict(),
+            'scheduler_state_dict': lr_scheduler.state_dict(),
+            'epoch': epoch + 1
+        }, model_path)
         writer.add_scalar("BestEpoch/Marker", 1.0, epoch)
-        print(f"New best encoder model saved at epoch {epoch+1}")
+        print(f"New best encoder model with optimizer & scheduler saved at epoch {epoch+1}")
+
 
 
 
