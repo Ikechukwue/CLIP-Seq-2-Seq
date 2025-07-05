@@ -1,5 +1,10 @@
+import os
+import sys
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+sys.path.insert(0, project_root)
 from torch.utils.data import DataLoader, default_collate
-from proj25gr4.src.universal_general.dataset import CustomDataset
+from src.universal_general.dataset import CustomDataset
+from src.universal_general.early_stopping import EarlyStopper
 import pandas as pd
 import torch
 import sys
@@ -12,26 +17,25 @@ warnings.filterwarnings("ignore", message="Palette images with Transparency expr
 sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
 from torch.utils.tensorboard.writer import SummaryWriter
-from proj25gr4.src.universal_general.early_stopping import EarlyStopper
 from datetime import datetime
-import os
 from sklearn.model_selection import train_test_split
 
 test = True # Set to True for trying new things out 
 if test is True:
-    model_path = "/home/proj25gr4/proj25gr4/src/test/best.pth"
+    output_dir = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0704_token36_filtered"  
+    model_path = os.path.join(output_dir, "best_encoder.pth")
+    checkpoint_dir = os.path.join(output_dir, "checkpoints_encoder")
+    os.makedirs(checkpoint_dir, exist_ok=True)
 else:
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     os.makedirs(os.path.join(base_dir, "models"), exist_ok=True)
-    model_path = os.path.join(base_dir, "models", "best.pth")
-
-
-
+    model_path = os.path.join(base_dir, "models", "best_encoder.pth")
+    checkpoint_dir = os.path.join(base_dir, "models", "checkpoints_encoder")
+    os.makedirs(checkpoint_dir, exist_ok=True)
 
 # Load and filter data
-df = pd.read_parquet("./data/cleaned_bear.parquet")
+df = pd.read_parquet("../data/cleaned_bear.parquet")
 df = df[df['caption'].str.contains("bear", case=False)]
-
 # create small subset for testing TODO auskommentieren, wenn fertig!
 #df = df.sample(n=2500, random_state=42)
 
@@ -78,24 +82,24 @@ dataloader_test = DataLoader(
     collate_fn=custom_collate
 )
 
-# initalise CLIP-Model (TODO ggf Werte anpassen)
+# initalise CLIP-Model 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 #device = "cpu"
 #print(device)
 model = CLIP(
     embed_dim=512,
     image_resolution=224,
-    vision_layers=12, #TODO evtl mit ResNet?
+    vision_layers=12, 
     vision_width=768,
     vision_patch_size=32,
-    context_length=77,
+    context_length=36,
     vocab_size=49408,
     transformer_width=512,
     transformer_heads=8,
     transformer_layers=12
 ).to(device)
 
-optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4, weight_decay=0.05)
+optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5, weight_decay=0.15)
 stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
 lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
 timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -132,8 +136,8 @@ for epoch in range(epochs):
         images, tokens, ids = batch
         images = images.to(device)
         tokens = tokens.to(device)
-        # to cut the crap out of the captions 
-        #tokens = tokens[:, :20]  # keep only first 20 tokens per caption
+        # to cut out unneccesary information in the captions
+        tokens = tokens[:, :36]  # keep only first 36 tokens per caption
 
         # Feature extraction
         image_features = model.encode_image(images)
@@ -202,8 +206,8 @@ for epoch in range(epochs):
             images, tokens, ids = batch
             images = images.to(device)
             tokens = tokens.to(device)
-            # to cut the crap out of the captions
-            #tokens = tokens[:, :20]  # keep only first 20 tokens per caption
+            # to cut out unneccesary information in the captions
+            tokens = tokens[:, :36]  # keep only first 36 tokens per caption
             image_features = model.encode_image(images)
             text_features = model.encode_text(tokens)
 
@@ -279,7 +283,7 @@ for epoch in range(epochs):
     if stopper.is_best():
         torch.save(model.state_dict(), model_path)
         writer.add_scalar("BestEpoch/Marker", 1.0, epoch)
-        print(f"New best model saved at epoch {epoch+1}")
+        print(f"New best encoder model saved at epoch {epoch+1}")
 
 
 
@@ -287,6 +291,13 @@ for epoch in range(epochs):
     if stopper.early_stop:
         print(f"Early stopping triggered at epoch {epoch+1}")
         break
+
+    # Save model checkpoint
+    if (epoch + 1) % 5 == 0:  # alle 5 Epochen
+        ckpt_path = os.path.join(checkpoint_dir, f"encoder_epoch{epoch+1:04}.pth")
+        torch.save(model.state_dict(), ckpt_path)
+        print(f"Checkpoint saved: {ckpt_path}")
+
 
 print("\nTraining abgeschlossen!")
 
@@ -310,4 +321,4 @@ writer.add_hparams(
 
 writer.close()
 
-# start Tensorboard; Terminal: tensorboard --logdir=/home/proj25gr4/proj25gr4/runs
+# start Tensorboard; Terminal: tensorboard --logdir=/home/proj25gr4/proj25gr4/runs_encoder

@@ -16,9 +16,10 @@ import numpy as np
 
 class CustomDataset(Dataset):
 
-    def __init__(self, dataframe, image_dir, cleaned=False):
+    def __init__(self, dataframe, image_dir, cleaned=False, augment=False):
         self.dataframe = dataframe.copy()   # dataframe will only be changed in this class, not global
         self.image_dir = image_dir
+        self.augment = augment
 
         self.transform = self.transforming()
         
@@ -148,16 +149,26 @@ class CustomDataset(Dataset):
 
         return image, tokens, sample_id
 
-
-    def transforming(self):
-        return transforms.Compose([
-            transforms.Resize(256),    #shorter side is 256, longer side of the image is proportional --> no distortion
-            transforms.CenterCrop(224), # first resize then crop --> no distortion
-            transforms.ToTensor(),    # image format changed from Heigt x Width x Channels to C x H x W and scaling pixel values from 0-255 to 0-1
-            transforms.Normalize(mean=[0.6221, 0.5887, 0.5522], std=[0.3104, 0.3118, 0.3286]) # Mittelwert (Helligkeit Pixel der Kanäle RGB) und Standardabweichung (Variation der Pixelwerte)
-        ])
     
+    def transforming(self):
+        base_transforms = [
+            transforms.Resize(256),  # shorter side is 256, longer side of the image is proportional --> no distortion
+            transforms.CenterCrop(224)  # first resize then crop --> no distortion
+        ]
 
+        if self.augment:
+            base_transforms += [
+                transforms.RandomHorizontalFlip(p=0.5),
+                transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, hue=0.1),
+                transforms.RandomGrayscale(p=0.1)
+            ]
+
+        base_transforms += [
+            transforms.ToTensor(),  # image format changed from Height x Width x Channels to C x H x W and scaling pixel values from 0-255 to 0-1
+            transforms.Normalize(mean=[0.6221, 0.5887, 0.5522], std=[0.3104, 0.3118, 0.3286])  #  # Mittelwert (Helligkeit Pixel der Kanäle RGB) und Standardabweichung (Variation der Pixelwerte)
+        ]
+
+        return transforms.Compose(base_transforms)
         
     def tokenize(self, texts, context_length=77, truncate=True, max_tokens=None):
         if isinstance(texts, str): 
@@ -193,31 +204,31 @@ class CustomDataset(Dataset):
         return result
 
 
-#    def analyze_token_length(self, percentile = 90):
-#        token_lengths = [len(self.tokenizer.encode(caption)) for caption in self.dataframe['caption']]
-#        if not token_lengths:
-#            print("No valid token lengths found")
-#            return
-#        
-#        data = sorted(token_lengths)
-#        n = len(data)
-
-#        if n % 2 != 0:
-#            median_len = data[n // 2]
-#        else:        
-#            median_len = (data[(n // 2) - 1] + data[n // 2]) / 2
+    def analyze_token_length(self, percentile = 90):
+        token_lengths = [len(self.tokenizer.encode(caption)) for caption in self.dataframe['caption']]
+        if not token_lengths:
+            print("No valid token lengths found")
+            return
         
-#        recommended_len = int(np.percentile(data, percentile)) # Ziel: 90 % der tokens komplett abbilden
+        data = sorted(token_lengths)
+        n = len(data)
 
- #       max_len = max(data)
+        if n % 2 != 0:
+            median_len = data[n // 2]
+        else:        
+            median_len = (data[(n // 2) - 1] + data[n // 2]) / 2
+        
+        recommended_len = int(np.percentile(data, percentile)) # Ziel: 90 % der tokens komplett abbilden
 
- #       max_index = token_lengths.index(max_len)
-#        caption_with_max_len = self.dataframe.iloc[max_index]['caption']
+        max_len = max(data)
 
- #       print(f"Max token length: {max_len}")
-#        print(f"Median token length: {median_len}")
-#        print(f"Recommended context_length for {percentile}th percentile: {recommended_len}")
-#        print(f"Caption mit max Länge:\n{caption_with_max_len[:300]}...")
+        max_index = token_lengths.index(max_len)
+        caption_with_max_len = self.dataframe.iloc[max_index]['caption']
+
+        print(f"Max token length: {max_len}")
+        print(f"Median token length: {median_len}")
+        print(f"Recommended context_length for {percentile}th percentile: {recommended_len}")
+        print(f"Caption mit max Länge:\n{caption_with_max_len[:300]}...")
 
 ###################### Testblock ###########################
 if __name__ == "__main__":
@@ -230,10 +241,10 @@ if __name__ == "__main__":
     dataset = CustomDataset(df, "/data/langer/LAION/laion/images", cleaned=False)
 
     # Extract the cleaned DataFrame
-    cleaned_df = dataset.dataframe.copy()
+#    cleaned_df = dataset.dataframe.copy()
 
     # Optionally: save to disk for reuse
-    cleaned_df.to_parquet("cleaned_bear.parquet")
+#    cleaned_df.to_parquet("cleaned_bear.parquet")
 #    sample = dataset[0] # first image and token
 #    if sample is not None:
 #        image, tokens, sample_id = sample
@@ -242,4 +253,4 @@ if __name__ == "__main__":
 #    else:
 #        print("Kein gültiges Sample gefunden.")
 
-#recommended_len = dataset.analyze_token_length(percentile=90)
+    recommended_len = dataset.analyze_token_length(percentile=90)

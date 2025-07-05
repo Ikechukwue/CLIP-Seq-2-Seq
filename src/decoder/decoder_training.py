@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 import sys
 sys.path.append("/home/proj25gr4/CLIP")
@@ -12,16 +13,18 @@ warnings.filterwarnings("ignore", message="You are using `torch.load` with `weig
 import pandas as pd
 from sklearn.model_selection import train_test_split
 sys.path.append("/home/proj25gr4/proj25gr4/src")
-from proj25gr4.src.universal_general.early_stopping import EarlyStopper
+from universal_general.early_stopping import EarlyStopper
 from decoder_layer import DecoderLayer
 from caption_decoder import CaptionDecoder
 from decoder_dataset import DecoderDataset, decoder_collate
 from torch.utils.tensorboard.writer import SummaryWriter
 import evaluate
+from tqdm import tqdm
+
 
 
 # Load data
-data_path = "/home/proj25gr4/proj25gr4/src/data/clip_embeddings.pth"
+data_path = "/home/proj25gr4/proj25gr4/src/test/20_tokens_0628/clip_embeddings.pth"
 saved = torch.load(data_path)
 image_features = saved['image_features']
 captions = saved['captions']
@@ -33,9 +36,9 @@ captions = saved['captions']
 
 
 # paths
-CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/models/best.pth"
-DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/decoder_model_best.pth"
-CHECKPOINT_DIR = "/home/proj25gr4/proj25gr4/src/models/checkpoints"
+CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/test/20_tokens_0628/best.pth"
+DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/test/20_tokens_0628/decoder_model_best.pth"
+CHECKPOINT_DIR = "/home/proj25gr4/proj25gr4/src/models/decoder_checkpoints"
 
 # Load cleaned dataframe
 df = pd.read_parquet("/home/proj25gr4/proj25gr4/src/data/cleaned_bear.parquet")
@@ -45,7 +48,7 @@ lookup_table = {row['sample_id']: row['caption'] for _, row in df.iterrows()}
 context_length = 77
 vocab_size = 49408
 embedding_dim = 512
-num_epochs = 50
+num_epochs = 1
 batch_size = 128
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 best_bleu = 0.0
@@ -134,7 +137,8 @@ if os.path.exists(DECODER_BEST_MODEL_PATH):
 if clip_model is not None:
     try:
         with torch.no_grad():
-            output_projection.weight.copy_(clip_model.token_embedding.weight.T)
+            output_projection.weight.copy_(clip_model.token_embedding.weight)
+
         print("Initialized output projection with CLIP weights")
     except:
         print("Using random initialization for output projection")
@@ -269,7 +273,7 @@ def evaluate_model(decoder, token_embedding, output_projection, val_loader, loss
             total_correct += correct_predictions_batch
             total_tokens += num_non_pad_tokens_batch
 
-        num_batches += 1
+            num_batches += 1
 
 # calculate average metrics per epoch
     avg_loss = total_loss / num_batches if num_batches else float('inf')
@@ -306,7 +310,7 @@ def evaluate_model(decoder, token_embedding, output_projection, val_loader, loss
 
     return avg_loss, avg_bleu, avg_accuracy, avg_length
 
-# Evaluating the decoder
+# Train the decoder
 def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0.0, num_epochs=10):
     print("Start Training\n")
     decoder.train()
@@ -321,7 +325,7 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0
         total_loss = 0.0
         num_batches = 0
 
-        for batch in dataloader:
+        for batch_idx, batch in enumerate(tqdm(dataloader, desc=f"Epoch {epoch+1}/{num_epochs}", unit="batch")):
             if batch is None:
                 continue
             
@@ -397,7 +401,7 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0
         if early_stopper.is_best():
             best_bleu = val_bleu
             save_final_model(decoder, token_embedding, output_projection, suffix="best", bleu_score_to_save=best_bleu)
-            print(f"New best model saved at epoch {epoch+1} with BLEU: {val_bleu:.4f}")
+            print(f"New best decoder model saved at epoch {epoch+1} with BLEU: {val_bleu:.4f}")
 
         # Save checkpoint every 5 epochs
         if (epoch + 1) % 5 == 0:
@@ -458,7 +462,7 @@ def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss, be
     }, os.path.join(checkpoint_dir, f"checkpoint_epoch_{epoch}.pth"))
 
 def save_final_model(decoder, token_embedding, output_projection, suffix="final", bleu_score_to_save=None):
-    model_save_dir = "/home/proj25gr4/proj25gr4/src/models"
+    model_save_dir = "/home/proj25gr4/proj25gr4/src/models/test/20_tokens_0628"
     os.makedirs(model_save_dir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"decoder_model_{suffix}.pth"
@@ -473,72 +477,165 @@ def save_final_model(decoder, token_embedding, output_projection, suffix="final"
         checkpoint["bleu_score"] = bleu_score_to_save
 
     torch.save(checkpoint, save_path)
-    print(f"Final model saved at: {save_path}")
+    print(f"Final decoder model saved at: {save_path}")
 
+# needed for beam caption generation
+# This function implements beam search for generating captions.
+# It maintains multiple sequences (beams) and expands them iteratively,
+def beam_search(decoder, context, beam_size=3, max_length=20, sos_token=1, eos_token=2):
+    device = context.device
+    beams = [(torch.tensor([sos_token], device=device), 0.0)]  # (sequence, log_prob)
+    completed = []
+
+    for _ in range(max_length):
+        new_beams = []
+        for seq, score in beams:
+            if seq[-1].item() == eos_token:
+                completed.append((seq, score))
+                continue
+
+            logits = decoder(seq.unsqueeze(0), context)  # (1, seq_len, vocab)
+            logits = logits[:, -1, :]  # (1, vocab)
+            log_probs = F.log_softmax(logits, dim=-1)
+
+            topk_log_probs, topk_tokens = log_probs.topk(beam_size)
+            for log_prob, token in zip(topk_log_probs[0], topk_tokens[0]):
+                new_seq = torch.cat([seq, token.unsqueeze(0)])
+                new_beams.append((new_seq, score + log_prob.item()))
+
+        # Keep only top `beam_size` sequences
+        new_beams.sort(key=lambda x: x[1], reverse=True)
+        beams = new_beams[:beam_size]
+
+    completed += beams
+    completed.sort(key=lambda x: x[1], reverse=True)
+    return completed[0][0]  # return best sequence
 
 def generate_caption(image_feature, decoder, token_embedding, output_projection, tokenizer, max_length=50, temperature=0.7):
-    """Generate caption with improved decoding strategy."""
     decoder.eval()
     token_embedding.eval()
     output_projection.eval()
 
     with torch.no_grad():
         image_feature = image_feature.unsqueeze(0).unsqueeze(1).to(device)  # [1, 1, 512]
-        
+
         sos_token = tokenizer.encoder["<|startoftext|>"]
         eos_token = tokenizer.encoder["<|endoftext|>"]
-        
+
         input_tokens = torch.tensor([[sos_token]], dtype=torch.long).to(device)
-        
+
         for step in range(max_length):
             input_embeddings = token_embedding(input_tokens)
-            
             seq_len = input_tokens.size(1)
             tgt_mask = generate_causal_mask(seq_len, device)
-            
+
             decoded = decoder(
                 x=input_embeddings,
                 memory=image_feature,
                 src_mask=None,
                 tgt_mask=tgt_mask
             )
-            
-            logits = output_projection(decoded[:, -1, :])  # Only last position
-            
-            # Apply temperature for more diverse outputs
+
+            logits = output_projection(decoded[:, -1, :])
+
             if temperature > 0:
                 logits = logits / temperature
                 probs = torch.softmax(logits, dim=-1)
                 next_token = torch.multinomial(probs, 1)
             else:
                 next_token = torch.argmax(logits, dim=-1, keepdim=True)
-            
+
             input_tokens = torch.cat([input_tokens, next_token], dim=1)
-            
-            if next_token.item() == eos_token:
+
+            if next_token.squeeze().item() == eos_token:
                 break
-        
-        # Convert to caption
+
         token_ids = input_tokens.squeeze().tolist()
-        
-        # Remove start token
         if token_ids[0] == sos_token:
             token_ids = token_ids[1:]
-        
-        # Remove end token if present
         if eos_token in token_ids:
             token_ids = token_ids[:token_ids.index(eos_token)]
-        
-        # Filter out padding tokens
+
+        # Only remove <pad> if tokenizer uses 0 as pad
         token_ids = [token for token in token_ids if token != 0]
-        
+
         caption = tokenizer.decode(token_ids)
         return caption
+    
+#This function generates a caption for an image using beam search.
+# It uses a beam search strategy to explore multiple possible sequences of tokens,
+# keeping track of the best sequences based on their log probabilities.
+# The function returns the best caption generated by the model.
+def generate_caption_beam(image_feature, decoder, token_embedding, output_projection, tokenizer, 
+                          max_length=50, beam_size=3):
+    decoder.eval()
+    token_embedding.eval()
+    output_projection.eval()
 
+    with torch.no_grad():
+        image_feature = image_feature.unsqueeze(0).unsqueeze(1).to(device)
+
+        sos_token = tokenizer.encoder["<|startoftext|>"]
+        eos_token = tokenizer.encoder["<|endoftext|>"]
+
+        beams = [ (torch.tensor([[sos_token]], dtype=torch.long, device=device), 0.0) ]
+        completed = []
+
+        for _ in range(max_length):
+            new_beams = []
+            for input_tokens, score in beams:
+                if input_tokens[0, -1].item() == eos_token:
+                    completed.append((input_tokens, score))
+                    continue
+
+                input_embeddings = token_embedding(input_tokens)
+                seq_len = input_tokens.size(1)
+                tgt_mask = generate_causal_mask(seq_len, device)
+
+                decoded = decoder(
+                    x=input_embeddings,
+                    memory=image_feature,
+                    src_mask=None,
+                    tgt_mask=tgt_mask
+                )
+
+                logits = output_projection(decoded[:, -1, :])
+                log_probs = torch.log_softmax(logits, dim=-1)
+
+                topk_log_probs, topk_tokens = log_probs.topk(beam_size, dim=-1)
+                
+                for k in range(beam_size):
+                    next_token = topk_tokens[0, k].unsqueeze(0).unsqueeze(0)
+                    new_score = score + topk_log_probs[0, k].item()
+                    new_tokens = torch.cat([input_tokens, next_token], dim=1)
+                    new_beams.append((new_tokens, new_score))
+            
+            # Keep only top `beam_size`
+            new_beams.sort(key=lambda x: x[1], reverse=True)
+            beams = new_beams[:beam_size]
+
+            # Stop if all beams are completed
+            if all(b[0][0, -1].item() == eos_token for b in beams):
+                break
+
+        completed += beams
+        completed.sort(key=lambda x: x[1], reverse=True)
+
+        best_tokens = completed[0][0].squeeze().tolist()
+
+        if best_tokens[0] == sos_token:
+            best_tokens = best_tokens[1:]
+        if eos_token in best_tokens:
+            best_tokens = best_tokens[:best_tokens.index(eos_token)]
+
+        best_tokens = [token for token in best_tokens if token != 0]
+
+        caption = tokenizer.decode(best_tokens)
+        return caption
 
 if __name__ == "__main__":
 
-    """ # Training
+    # Training
     train_decoder(
         decoder=decoder,
         dataloader=train_loader,
@@ -547,25 +644,47 @@ if __name__ == "__main__":
         device=device,
         best_bleu=best_bleu,
         num_epochs=num_epochs
-    )  """
+    )
+    print("Training completed.")
 
-    # Generate sample captions
-    print("\nGenerated captions on training examples:")
-    for i in range(10):
-        #sample_feature = image_features[i].to(device)
-        sample_feature = image_features[i].to(device)
-        caption = generate_caption(
-            image_feature=sample_feature,
-            decoder=decoder,
-            token_embedding=token_embedding,
-            output_projection=output_projection,
-            tokenizer=tokenizer,
-            temperature=0.7
-        )
-        sample_id = captions[i]
-        real_caption = lookup_table.get(sample_id, "UNKNOWN")
-        print(f"[{i}] Generated: {caption}")
-        print(f"[{i}] Original: {real_caption}")
+    output = False
+    if output is True:
+        checkpoint = torch.load("/home/proj25gr4/proj25gr4/src/models/decoder_model_best_0407.pth", map_location='cpu')
+
+        decoder.load_state_dict(checkpoint['decoder_state_dict'])
+        token_embedding.load_state_dict(checkpoint['token_embedding_state_dict'])
+        output_projection.load_state_dict(checkpoint['output_projection_state_dict'])
+
+        decoder.eval()
+        token_embedding.eval()
+        output_projection.eval()
+
+        # Generate sample captions
+        print("\nGenerated captions on training examples:")
+        for i in range(10):
+            #sample_feature = image_features[i].to(device)
+            sample_feature = image_features[i].to(device)
+            caption = generate_caption(
+                image_feature=sample_feature,
+                decoder=decoder,
+                token_embedding=token_embedding,
+                output_projection=output_projection,
+                tokenizer=tokenizer,
+                temperature=0.1
+            )
+            beam_caption = generate_caption_beam(
+                image_feature=sample_feature,
+                decoder=decoder,
+                token_embedding=token_embedding,
+                output_projection=output_projection,
+                tokenizer=tokenizer,
+                beam_size=10
+            )
+            sample_id = captions[i]
+            real_caption = lookup_table.get(sample_id, "UNKNOWN")
+            print(f"[{i}] Generated: {caption}")
+            #print(f"[{i}] Beam Search: {beam_caption}")
+            print(f"[{i}] Original: {real_caption}\n")
 
 
-# Tensorboard: tensorboard --logdir=runs_decoder
+    # Tensorboard: tensorboard --logdir=runs_decoder
