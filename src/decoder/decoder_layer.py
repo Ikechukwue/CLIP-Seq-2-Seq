@@ -20,31 +20,19 @@ class DecoderLayer(nn.Module):
         # Optional: save input to FF layer
         self.is_save_ff_input = False
     
-    def forward(
-        self,
-        *,
-        x: torch.Tensor,
-        mask: torch.Tensor = None,
-        src: torch.Tensor = None,
-        src_mask: torch.Tensor = None
-    ) -> torch.Tensor:
+    def forward(self, *, x: torch.Tensor, mask: torch.Tensor = None, src: torch.Tensor = None, 
+                src_mask: torch.Tensor = None) -> torch.Tensor:
         # Self-attention block
         z = self.norm_self_attn(x)
-        self_attn_output, _ = self.self_attn(
-            query=z, key=z, value=z, 
-            attn_mask=mask, 
-            need_weights=False
-        )
+        self_attn_output, _ = self.self_attn(query=z, key=z, value=z, 
+                                             attn_mask=mask, need_weights=False)
         x = x + self.dropout(self_attn_output)
         
         # Cross-attention block (if encoder output is provided)
         if src is not None and self.src_attn is not None:
             z = self.norm_src_attn(x)
-            cross_attn_output, _ = self.src_attn(
-                query=z, key=src, value=src, 
-                attn_mask=src_mask, 
-                need_weights=False
-            )
+            cross_attn_output, _ = self.src_attn(query=z, key=src, value=src, 
+                                                 attn_mask=src_mask, need_weights=False)
             x = x + self.dropout(cross_attn_output)
         
         # Feed-forward block

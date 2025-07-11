@@ -157,6 +157,7 @@ class CustomDataset(Dataset):
         ]
 
         if self.augment:
+            print("Data Augmentation activated")
             base_transforms += [
                 transforms.RandomHorizontalFlip(p=0.5),
                 transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, hue=0.1),

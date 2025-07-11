@@ -17,3 +17,6 @@ class CaptionDecoder(nn.Module):
         
         # Apply final normalization
         return self.norm(x)
+    
+
+    

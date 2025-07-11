@@ -1,4 +1,5 @@
 import os
+from pyexpat import model
 import torch
 import argparse
 import pandas as pd
@@ -6,7 +7,7 @@ from tqdm import tqdm
 from torch.utils.data import DataLoader, default_collate
 import warnings
 warnings.filterwarnings("ignore", message="Palette images with Transparency expressed in bytes should be converted to RGBA images")
-from proj25gr4.src.universal_general.dataset import CustomDataset
+from dataset import CustomDataset
 from clip.model import CLIP
 
 
@@ -22,7 +23,7 @@ def load_model(model_path, device):
         vision_layers=12,
         vision_width=768,
         vision_patch_size=32,
-        context_length=77,
+        context_length=36,
         vocab_size=49408,
         transformer_width=512,
         transformer_heads=8,
@@ -30,6 +31,7 @@ def load_model(model_path, device):
     ).to(device)
 
     state_dict = torch.load(model_path, map_location=device)
+    state_dict = state_dict["model_state_dict"]
     model.load_state_dict(state_dict)
     model.eval()
     return model
@@ -82,13 +84,9 @@ def save_embeddings(features, captions, output_path):
 
 def main():
 
-    test = True # I did this just to test things out with different trained models
-    if test is True:
-        model_path = "/home/proj25gr4/proj25gr4/src/test/best.pth"
-        output_path = "/home/proj25gr4/proj25gr4/src/test/clip_embeddings.pth"
-    else:
-        model_path = "/home/proj25gr4/proj25gr4/models/best.pth"
-        output_path = "/home/proj25gr4/proj25gr4/src/data/clip_embeddings.pth"
+    
+    model_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/best_encoder.pth"
+    output_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/clip_embeddings.pth"
     parquet_path = "/home/proj25gr4/proj25gr4/src/data/cleaned_bear.parquet"
     image_dir = "/data/langer/LAION/laion/images"
     

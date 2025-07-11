@@ -14,9 +14,9 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 sys.path.append("/home/proj25gr4/proj25gr4/src")
 from universal_general.early_stopping import EarlyStopper
-from decoder_layer import DecoderLayer
-from caption_decoder import CaptionDecoder
-from decoder_dataset import DecoderDataset, decoder_collate
+from .decoder_layer import DecoderLayer
+from .caption_decoder import CaptionDecoder
+from .decoder_dataset import DecoderDataset, decoder_collate
 from torch.utils.tensorboard.writer import SummaryWriter
 import evaluate
 from tqdm import tqdm
@@ -24,7 +24,7 @@ from tqdm import tqdm
 
 
 # Load data
-data_path = "/home/proj25gr4/proj25gr4/src/test/20_tokens_0628/clip_embeddings.pth"
+data_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/clip_embeddings.pth"
 saved = torch.load(data_path)
 image_features = saved['image_features']
 captions = saved['captions']
@@ -36,8 +36,8 @@ captions = saved['captions']
 
 
 # paths
-CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/test/20_tokens_0628/best.pth"
-DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/test/20_tokens_0628/decoder_model_best.pth"
+CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/best_encoder.pth"
+DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/decoder_model_best.pth"
 CHECKPOINT_DIR = "/home/proj25gr4/proj25gr4/src/models/decoder_checkpoints"
 
 # Load cleaned dataframe
@@ -76,8 +76,10 @@ test_loader  = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, co
 # Build decoder model
 decoder_layer = DecoderLayer(
     d_model=embedding_dim,
-    self_attn=nn.MultiheadAttention(embed_dim=embedding_dim, num_heads=8, batch_first=True),
-    src_attn=nn.MultiheadAttention(embed_dim=embedding_dim, num_heads=8, batch_first=True),
+    self_attn=nn.MultiheadAttention(
+        embed_dim=embedding_dim, num_heads=8, batch_first=True),
+    src_attn=nn.MultiheadAttention(
+        embed_dim=embedding_dim, num_heads=8, batch_first=True),
     feed_forward=nn.Sequential(
         nn.Linear(embedding_dim, 2048),
         nn.ReLU(),
@@ -102,7 +104,7 @@ try:
         vision_layers=12,
         vision_width=768,
         vision_patch_size=32,
-        context_length=77,
+        context_length=36,
         vocab_size=49408,
         transformer_width=512,
         transformer_heads=8,
@@ -462,7 +464,7 @@ def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss, be
     }, os.path.join(checkpoint_dir, f"checkpoint_epoch_{epoch}.pth"))
 
 def save_final_model(decoder, token_embedding, output_projection, suffix="final", bleu_score_to_save=None):
-    model_save_dir = "/home/proj25gr4/proj25gr4/src/models/test/20_tokens_0628"
+    model_save_dir = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0704_token36_filtered_augmented"
     os.makedirs(model_save_dir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"decoder_model_{suffix}.pth"
@@ -636,20 +638,22 @@ def generate_caption_beam(image_feature, decoder, token_embedding, output_projec
 if __name__ == "__main__":
 
     # Training
-    train_decoder(
-        decoder=decoder,
-        dataloader=train_loader,
-        optimizer=optimizer,
-        scheduler=scheduler,
-        device=device,
-        best_bleu=best_bleu,
-        num_epochs=num_epochs
-    )
-    print("Training completed.")
-
-    output = False
+    train = False
+    if train is True:
+        train_decoder(
+            decoder=decoder,
+            dataloader=train_loader,
+            optimizer=optimizer,
+            scheduler=scheduler,
+            device=device,
+            best_bleu=best_bleu,
+            num_epochs=num_epochs
+        )
+        print("Training completed.")
+    ###
+    output = True
     if output is True:
-        checkpoint = torch.load("/home/proj25gr4/proj25gr4/src/models/decoder_model_best_0407.pth", map_location='cpu')
+        checkpoint = torch.load("/home/proj25gr4/proj25gr4/src/models/training_encoder_0704_token36_filtered_augmented/decoder_model_final.pth", map_location='cpu')
 
         decoder.load_state_dict(checkpoint['decoder_state_dict'])
         token_embedding.load_state_dict(checkpoint['token_embedding_state_dict'])
@@ -661,7 +665,7 @@ if __name__ == "__main__":
 
         # Generate sample captions
         print("\nGenerated captions on training examples:")
-        for i in range(10):
+        for i in range(20):
             #sample_feature = image_features[i].to(device)
             sample_feature = image_features[i].to(device)
             caption = generate_caption(

@@ -22,7 +22,7 @@ from sklearn.model_selection import train_test_split
 
 test = True # Set to True for trying new things out 
 if test is True:
-    output_dir = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented"  
+    output_dir = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt"  
     model_path = os.path.join(output_dir, "best_encoder.pth")
     checkpoint_dir = os.path.join(output_dir, "checkpoints_encoder")
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -35,7 +35,7 @@ else:
 
 # Load and filter data
 df = pd.read_parquet("../data/cleaned_bear.parquet")
-df = df[df['caption'].str.contains("bear", case=False)]
+df = df[df['caption'].str.contains(r"bears?\b", case=False, regex=True)]
 # create small subset for testing TODO auskommentieren, wenn fertig!
 #df = df.sample(n=2500, random_state=42)
 
@@ -44,7 +44,7 @@ df_train, df_temp = train_test_split(df, test_size=0.2, random_state=42)
 df_val, df_test = train_test_split(df_temp, test_size=0.5, random_state=42)
 
 # Create Dataset instances
-dataset_train = CustomDataset(df_train, "/data/langer/LAION/laion/images", cleaned=True, augment=True)
+dataset_train = CustomDataset(df_train, "/data/langer/LAION/laion/images", cleaned=True, augment=False)
 dataset_val = CustomDataset(df_val, "/data/langer/LAION/laion/images", cleaned=True, augment=False)
 dataset_test = CustomDataset(df_test, "/data/langer/LAION/laion/images", cleaned=True, augment=False)
 
@@ -104,16 +104,16 @@ stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
 lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
 
 start_epoch = 0 # Start-Epoche für das Training
-load_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/best_encoder.pth" # Pfad zum zu ladenden Modell
+load_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/best_encoder.pth" # Pfad zum zu ladenden Modell
 
 if os.path.exists(load_path):
-    print(f"Load Mdel, Optimizer and Scheduler from: {load_path}")
+    print(f"Load Model, Optimizer and Scheduler from: {load_path}")
     checkpoint = torch.load(load_path, map_location=device)
     
-    model.load_state_dict(checkpoint['model_state_dict'])
-    optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-    lr_scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
-    start_epoch = checkpoint['epoch']
+    model.load_state_dict(checkpoint)
+#    optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+#    lr_scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+    start_epoch = 0
     
     if 'early_stopper_state_dict' in checkpoint:
         stopper = EarlyStopper.from_state_dict(checkpoint['early_stopper_state_dict'])
@@ -128,13 +128,13 @@ else:
 
 
 timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-runs_dir = "/home/proj25gr4/proj25gr4/runs"
+runs_dir = "/home/proj25gr4/proj25gr4/runs_encoder"
 log_name = f"test_bs{dataloader_train.batch_size}_lr{optimizer.param_groups[0]['lr']}_{timestamp}"
 writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
 
 
 print("Start Training\n")
-epochs = 60
+epochs = 30
 
 mean_loss = float('inf')
 mean_cosine_sim_epoch = 0.0
