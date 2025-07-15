@@ -22,7 +22,7 @@ from sklearn.model_selection import train_test_split
 
 test = True # Set to True for trying new things out 
 if test is True:
-    output_dir = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt"  
+    output_dir = "/home/proj25gr4/proj25gr4/src/test/20_tokens_filter_0714"  
     model_path = os.path.join(output_dir, "best_encoder.pth")
     checkpoint_dir = os.path.join(output_dir, "checkpoints_encoder")
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -55,6 +55,7 @@ def custom_collate(batch):
     return default_collate(batch)
 
 batch_size = 64  # Adjust batch size as needed
+context_length = 20  # CLIP's context length
 dataloader_train = DataLoader(
     dataset_train,
     batch_size=batch_size,
@@ -92,7 +93,7 @@ model = CLIP(
     vision_layers=12, 
     vision_width=768,
     vision_patch_size=32,
-    context_length=36,
+    context_length=context_length,
     vocab_size=49408,
     transformer_width=512,
     transformer_heads=8,
@@ -104,7 +105,7 @@ stopper = EarlyStopper(patience=5, threshold=0.1, mode='max')
 lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
 
 start_epoch = 0 # Start-Epoche für das Training
-load_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/best_encoder.pth" # Pfad zum zu ladenden Modell
+load_path = "" # Pfad zum zu ladenden Modell
 
 if os.path.exists(load_path):
     print(f"Load Model, Optimizer and Scheduler from: {load_path}")
@@ -142,6 +143,13 @@ epoch_recall_i2t = 0.0
 epoch_recall_t2i = 0.0
 epoch_recall_i2t_5 = 0.0
 epoch_recall_t2i_5 = 0.0
+mean_val_loss = float('inf')
+mean_val_cosine_sim = 0.0
+val_total_correct_i2t = 0
+val_total_correct_t2i = 0
+val_total_correct_i2t_5 = 0
+val_total_correct_t2i_5 = 0
+val_total_samples = 0
 
 for epoch in range(start_epoch, epochs):
     model.train()
@@ -162,7 +170,7 @@ for epoch in range(start_epoch, epochs):
         images = images.to(device)
         tokens = tokens.to(device)
         # to cut out unneccesary information in the captions
-        tokens = tokens[:, :36]  # keep only first 36 tokens per caption
+        tokens = tokens[:, :context_length]  # keep only first 77 tokens per caption
 
         # Feature extraction
         image_features = model.encode_image(images)
@@ -232,7 +240,7 @@ for epoch in range(start_epoch, epochs):
             images = images.to(device)
             tokens = tokens.to(device)
             # to cut out unneccesary information in the captions
-            tokens = tokens[:, :36]  # keep only first 36 tokens per caption
+            tokens = tokens[:, :context_length]  # keep only first 77 tokens per caption
             image_features = model.encode_image(images)
             text_features = model.encode_text(tokens)
 
@@ -286,10 +294,16 @@ for epoch in range(start_epoch, epochs):
     writer.add_scalar("CosineSimilarity/train", mean_cosine_sim_epoch, epoch)
     writer.add_scalar("Recall@1/Image→Text", epoch_recall_i2t, epoch)
     writer.add_scalar("Recall@1/Text→Image", epoch_recall_t2i, epoch)
+    writer.add_scalar("Loss/val", mean_val_loss, epoch)
+    writer.add_scalar("CosineSimilarity/val", mean_val_cosine_sim, epoch)
+    writer.add_scalar("Recall@1/val_Image→Text", val_total_correct_i2t / val_total_samples, epoch)
+    writer.add_scalar("Recall@1/val_Text→Image", val_total_correct_t2i / val_total_samples, epoch)
+    writer.add_scalar("Recall@5/val_Image→Text", val_total_correct_i2t_5 / val_total_samples, epoch)
+    writer.add_scalar("Recall@5/val_Text→Image", val_total_correct_t2i_5 / val_total_samples, epoch)
     # Recall @5 paramaters
-    writer.add_scalar("Recall@5/I→T", epoch_recall_i2t_5, epoch)
-    writer.add_scalar("Recall@5/T→I", epoch_recall_t2i_5, epoch)
-    # Caption Generation parameters
+    writer.add_scalar("Training: Recall@5/I→T", epoch_recall_i2t_5, epoch)
+    writer.add_scalar("Training: Recall@5/T→I", epoch_recall_t2i_5, epoch)
+    
     #writer.add_scalar("BLEU/validation", bleu_score, epoch)
 
 
@@ -329,8 +343,78 @@ for epoch in range(start_epoch, epochs):
         torch.save(model.state_dict(), ckpt_path)
         print(f"Checkpoint saved: {ckpt_path}")
 
-
 print("\nTraining abgeschlossen!")
+
+# --- TEST RUN ---
+model.eval()
+test_loss_sum = 0.0
+test_cosine_sim_sum = 0.0
+
+test_total_correct_i2t = 0
+test_total_correct_t2i = 0
+test_total_correct_i2t_5 = 0
+test_total_correct_t2i_5 = 0
+test_total_samples = 0
+
+with torch.no_grad():
+    for batch in dataloader_test:
+        if batch is None:
+            continue
+        images, tokens, ids = batch
+        images = images.to(device)
+        tokens = tokens.to(device)
+        tokens = tokens[:, :context_length]
+
+        image_features = model.encode_image(images)
+        text_features = model.encode_text(tokens)
+
+        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+        text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+
+        logits_per_image = image_features @ text_features.t()
+        logits_per_text = logits_per_image.t()
+        labels = torch.arange(images.size(0), device=device)
+
+        loss_img = torch.nn.functional.cross_entropy(logits_per_image, labels)
+        loss_txt = torch.nn.functional.cross_entropy(logits_per_text, labels)
+        loss = (loss_img + loss_txt) / 2
+        test_loss_sum += loss.item()
+
+        cosine_sim_diag = torch.diag(logits_per_image)
+        test_cosine_sim_sum += cosine_sim_diag.mean().item()
+
+        preds_i2t = torch.argmax(logits_per_image, dim=1)
+        preds_t2i = torch.argmax(logits_per_text, dim=1)
+
+        top5_preds_i2t = torch.topk(logits_per_image, k=5, dim=1).indices
+        top5_preds_t2i = torch.topk(logits_per_text, k=5, dim=1).indices
+
+        test_total_correct_i2t_5 += (top5_preds_i2t == labels.unsqueeze(1)).any(dim=1).sum().item()
+        test_total_correct_t2i_5 += (top5_preds_t2i == labels.unsqueeze(1)).any(dim=1).sum().item()
+
+        test_total_correct_i2t += (preds_i2t == labels).sum().item()
+        test_total_correct_t2i += (preds_t2i == labels).sum().item()
+        test_total_samples += images.size(0)
+
+mean_test_loss = test_loss_sum / len(dataloader_test)
+mean_test_cosine_sim = test_cosine_sim_sum / len(dataloader_test)
+test_recall_i2t = test_total_correct_i2t / test_total_samples
+test_recall_t2i = test_total_correct_t2i / test_total_samples
+test_recall_i2t_5 = test_total_correct_i2t_5 / test_total_samples
+test_recall_t2i_5 = test_total_correct_t2i_5 / test_total_samples
+
+print(f"Test Loss: {mean_test_loss:.4f} - Test Cosine Similarity: {mean_test_cosine_sim:.4f}")
+print(f"Test Recall@1 I→T: {test_recall_i2t*100:.2f}% | T→I: {test_recall_t2i*100:.2f}%")
+print(f"Test Recall@5 I→T: {test_recall_i2t_5*100:.2f}% | T→I: {test_recall_t2i_5*100:.2f}%")
+
+# Log test metrics to TensorBoard
+writer.add_scalar("Loss/test", mean_test_loss)
+writer.add_scalar("CosineSimilarity/test", mean_test_cosine_sim)
+writer.add_scalar("Recall@1/test_Image→Text", test_recall_i2t)
+writer.add_scalar("Recall@1/test_Text→Image", test_recall_t2i)
+writer.add_scalar("Recall@5/test_Image→Text", test_recall_i2t_5)
+writer.add_scalar("Recall@5/test_Text→Image", test_recall_t2i_5)
+
 
 
 # Tensorboard Parameters
@@ -341,12 +425,25 @@ writer.add_hparams(
         'dataset_size': len(dataset_train),
     },
     {
-        'final_loss': mean_loss,
-        'final_recall@1_i2t': epoch_recall_i2t,
-        'final_recall@1_t2i': epoch_recall_t2i,
-        'final_recall@5_i2t': epoch_recall_i2t_5,
-        'final_recall@5_t2i': epoch_recall_t2i_5,
-        'final_cosine_sim': mean_cosine_sim_epoch
+        'training_loss': mean_loss,
+        'training_recall@1_i2t': epoch_recall_i2t,
+        'training_recall@1_t2i': epoch_recall_t2i,
+        'training_recall@5_i2t': epoch_recall_i2t_5,
+        'training_recall@5_t2i': epoch_recall_t2i_5,
+        'training_cosine_sim': mean_cosine_sim_epoch,
+        'val_loss': mean_val_loss,
+        'val_recall@1_i2t': val_total_correct_i2t / val_total_samples,
+        'val_recall@1_t2i': val_total_correct_t2i / val_total_samples,
+        'val_recall@5_i2t': val_total_correct_i2t_5 / val_total_samples,
+        'val_recall@5_t2i': val_total_correct_t2i_5 / val_total_samples,
+        'val_cosine_sim': mean_val_cosine_sim,
+        'test_loss': mean_test_loss,
+        'test_recall@1_i2t': test_recall_i2t,
+        'test_recall@1_t2i': test_recall_t2i,
+        'test_recall@5_i2t': test_recall_i2t_5,
+        'test_recall@5_t2i': test_recall_t2i_5,
+        'test_cosine_sim': mean_test_cosine_sim
+
     }
 )
 

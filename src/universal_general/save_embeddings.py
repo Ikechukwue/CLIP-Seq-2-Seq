@@ -39,7 +39,7 @@ def load_model(model_path, device):
 
 def create_dataloader(parquet_path, image_dir):
     df = pd.read_parquet(parquet_path)
-    df = df[df['caption'].str.contains("bear", case=False)]
+    df = df[df['caption'].str.contains(r"bears?\b", case=False, regex=True)]
     dataset = CustomDataset(df, image_dir, cleaned=True)
 
     return DataLoader(
@@ -85,8 +85,8 @@ def save_embeddings(features, captions, output_path):
 def main():
 
     
-    model_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/best_encoder.pth"
-    output_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/clip_embeddings.pth"
+    model_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_090725_token36_filt_augmData/best_encoder.pth"
+    output_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_090725_token36_filt_augmData/clip_embeddings.pth"
     parquet_path = "/home/proj25gr4/proj25gr4/src/data/cleaned_bear.parquet"
     image_dir = "/data/langer/LAION/laion/images"
     

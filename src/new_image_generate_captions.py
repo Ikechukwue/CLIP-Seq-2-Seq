@@ -6,16 +6,16 @@ import sys
 sys.path.append("/home/proj25gr4/CLIP")
 from clip.model import CLIP
 from clip.simple_tokenizer import SimpleTokenizer
-from decoder.decoder import CaptionDecoder
+from decoder.caption_decoder import CaptionDecoder
 from decoder.decoder_layer import DecoderLayer
 import torch.nn as nn
 
 image_path = "/home/proj25gr4/proj25gr4/src/data/new_images_input"
-decoder_model_path = decoder_model_path = "/home/proj25gr4/proj25gr4/src/models/decoder_model_best.pth"
-clip_model_path = "/home/proj25gr4/models/best.pth"     # first model/encoder
+decoder_model_path = "proj25gr4/src/models/decoder_model_best_0407.pth"
+clip_model_path = "proj25gr4/src/models/training_encoder_0704_token36/best_encoder.pth"     # first model/encoder
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-context_length = 77
+#07.07 decoder
+context_length = 36
 vocab_size = 49408
 embedding_dim = 512
 
@@ -145,21 +145,21 @@ def generate_caption(image_tensor, max_length=50, temperature=0.7):
 
 # Main execution
 
-print("Generated Caption")
+print("Generating captions for images in:", image_path)
+print("=" * 60)
 
-for fname in os.listdir(image_path):
-    if not fname.lower().endswith(('.png', '.jpg', '.jpeg', '.avif')):  # Skip non-image files
+for i, fname in enumerate(os.listdir(image_path), 1):
+    if not fname.lower().endswith(('.png', '.jpg', '.jpeg', '.avif')):
         continue
 
-    full_path = os.path.join(image_path, fname)     # Construct full path to the image file
+    full_path = os.path.join(image_path, fname)
     try:
-        image = Image.open(full_path).convert("RGB")     #Open image and convert to RGB
-        image_tensor = preprocess(image)                # Preprocess the image into a tensor
-
+        image = Image.open(full_path).convert("RGB")
+        image_tensor = preprocess(image)
     except Exception as e:
-        print(f"Error while loading {fname}: {e}")
+        print(f"[{i}] {fname}: ❌ Fehler beim Laden: {e}")
         continue
 
+    caption = generate_caption(image_tensor)
+    print(f"[{i}] {fname:<30} → {caption}")
 
-    caption = generate_caption(image_tensor)        # Generate caption for the image
-    print(f"{fname} --> {caption}")                 # Print the filename and its generated caption

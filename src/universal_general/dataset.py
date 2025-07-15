@@ -67,7 +67,7 @@ class CustomDataset(Dataset):
 
 
 
-    def clean(self, max_tokens=150):    # clean dataframe
+    def clean(self, max_tokens=20):    # clean dataframe
         valid_rows = []
         extensions = ['.jpg', '.png', '.jpeg', '.avif']
         removed = 0

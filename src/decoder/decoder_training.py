@@ -14,9 +14,9 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 sys.path.append("/home/proj25gr4/proj25gr4/src")
 from universal_general.early_stopping import EarlyStopper
-from .decoder_layer import DecoderLayer
-from .caption_decoder import CaptionDecoder
-from .decoder_dataset import DecoderDataset, decoder_collate
+from decoder.decoder_layer import DecoderLayer
+from decoder.caption_decoder import CaptionDecoder
+from decoder.decoder_dataset import DecoderDataset, decoder_collate
 from torch.utils.tensorboard.writer import SummaryWriter
 import evaluate
 from tqdm import tqdm
@@ -24,7 +24,7 @@ from tqdm import tqdm
 
 
 # Load data
-data_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/clip_embeddings.pth"
+data_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/clip_embeddings.pth"
 saved = torch.load(data_path)
 image_features = saved['image_features']
 captions = saved['captions']
@@ -36,8 +36,8 @@ captions = saved['captions']
 
 
 # paths
-CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/best_encoder.pth"
-DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_filtered_augmented/decoder_model_best.pth"
+CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/best_encoder.pth"
+DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/decoder_model_best_mask.pth"
 CHECKPOINT_DIR = "/home/proj25gr4/proj25gr4/src/models/decoder_checkpoints"
 
 # Load cleaned dataframe
@@ -48,7 +48,7 @@ lookup_table = {row['sample_id']: row['caption'] for _, row in df.iterrows()}
 context_length = 77
 vocab_size = 49408
 embedding_dim = 512
-num_epochs = 1
+num_epochs = 30
 batch_size = 128
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 best_bleu = 0.0
@@ -176,7 +176,6 @@ def generate_causal_mask(seq_len: int, device: torch.device):
     return mask.to(device)
 
 # Bilingual Evaluation Understudy: how similar the generated captions are to the real captions 
-# TODO import package for BLEU score calculation
 def compute_bleu(pred_text, target_text):
     """
     Simple unigram BLEU score: proportion of predicted tokens that appear in the target.
@@ -402,7 +401,7 @@ def train_decoder(decoder, dataloader, optimizer, scheduler, device, best_bleu=0
         # save model if bleu score improves
         if early_stopper.is_best():
             best_bleu = val_bleu
-            save_final_model(decoder, token_embedding, output_projection, suffix="best", bleu_score_to_save=best_bleu)
+            save_final_model(decoder, token_embedding, output_projection, suffix="best_mask", bleu_score_to_save=best_bleu)
             print(f"New best decoder model saved at epoch {epoch+1} with BLEU: {val_bleu:.4f}")
 
         # Save checkpoint every 5 epochs
@@ -463,8 +462,8 @@ def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss, be
         "best_bleu": best_bleu
     }, os.path.join(checkpoint_dir, f"checkpoint_epoch_{epoch}.pth"))
 
-def save_final_model(decoder, token_embedding, output_projection, suffix="final", bleu_score_to_save=None):
-    model_save_dir = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0704_token36_filtered_augmented"
+def save_final_model(decoder, token_embedding, output_projection, suffix="final_mask", bleu_score_to_save=None):
+    model_save_dir = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt"
     os.makedirs(model_save_dir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"decoder_model_{suffix}.pth"
@@ -638,7 +637,7 @@ def generate_caption_beam(image_feature, decoder, token_embedding, output_projec
 if __name__ == "__main__":
 
     # Training
-    train = False
+    train = True
     if train is True:
         train_decoder(
             decoder=decoder,
@@ -651,9 +650,9 @@ if __name__ == "__main__":
         )
         print("Training completed.")
     ###
-    output = True
+    output = False
     if output is True:
-        checkpoint = torch.load("/home/proj25gr4/proj25gr4/src/models/training_encoder_0704_token36_filtered_augmented/decoder_model_final.pth", map_location='cpu')
+        checkpoint = torch.load("/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/decoder_model_final.pth", map_location='cpu')
 
         decoder.load_state_dict(checkpoint['decoder_state_dict'])
         token_embedding.load_state_dict(checkpoint['token_embedding_state_dict'])
