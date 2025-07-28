@@ -1,7 +1,7 @@
 import torch
 
 # Path to your decoder model checkpoint
-checkpoint_path = "/home/proj25gr4/proj25gr4/src/models/checkpoints/checkpoint_epoch_30.pth"
+checkpoint_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_augmented/decoder_model_final.pth"
 
 # Load checkpoint
 checkpoint = torch.load(checkpoint_path, map_location="cpu")

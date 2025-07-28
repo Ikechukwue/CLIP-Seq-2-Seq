@@ -24,7 +24,7 @@ from tqdm import tqdm
 
 
 # Load data
-data_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/clip_embeddings.pth"
+data_path = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_augmented/clip_embeddings.pth"
 saved = torch.load(data_path)
 image_features = saved['image_features']
 captions = saved['captions']
@@ -36,8 +36,8 @@ captions = saved['captions']
 
 
 # paths
-CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/best_encoder.pth"
-DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/decoder_model_best_mask.pth"
+CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_augmented/best_encoder.pth"
+DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_augmented/decoder_model_best_mask.pth"
 CHECKPOINT_DIR = "/home/proj25gr4/proj25gr4/src/models/decoder_checkpoints"
 
 # Load cleaned dataframe
@@ -463,7 +463,7 @@ def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss, be
     }, os.path.join(checkpoint_dir, f"checkpoint_epoch_{epoch}.pth"))
 
 def save_final_model(decoder, token_embedding, output_projection, suffix="final_mask", bleu_score_to_save=None):
-    model_save_dir = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt"
+    model_save_dir = "/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_augmented"
     os.makedirs(model_save_dir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"decoder_model_{suffix}.pth"
@@ -652,7 +652,7 @@ if __name__ == "__main__":
     ###
     output = False
     if output is True:
-        checkpoint = torch.load("/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/decoder_model_final.pth", map_location='cpu')
+        checkpoint = torch.load("/home/proj25gr4/proj25gr4/src/models/training_encoder_0705_token36_augmented/decoder_model_final.pth", map_location='cpu')
 
         decoder.load_state_dict(checkpoint['decoder_state_dict'])
         token_embedding.load_state_dict(checkpoint['token_embedding_state_dict'])

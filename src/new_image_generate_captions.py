@@ -11,13 +11,14 @@ from decoder.decoder_layer import DecoderLayer
 import torch.nn as nn
 
 image_path = "/home/proj25gr4/proj25gr4/src/data/new_images_input"
-decoder_model_path = "proj25gr4/src/models/decoder_model_best_0407.pth"
-clip_model_path = "proj25gr4/src/models/training_encoder_0704_token36/best_encoder.pth"     # first model/encoder
+decoder_model_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/decoder_model_final.pth"
+clip_model_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/best_encoder.pth"     # encoder
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 #07.07 decoder
 context_length = 36
 vocab_size = 49408
 embedding_dim = 512
+
 
 # Tokenizer
 tokenizer = SimpleTokenizer()
@@ -45,7 +46,8 @@ clip_model = CLIP(
     transformer_heads=8,
     transformer_layers=12
 ).to(device)
-clip_model.load_state_dict(torch.load(clip_model_path, map_location=device))
+clip_checkpoint = torch.load(clip_model_path, map_location=device)
+clip_model.load_state_dict(clip_checkpoint['model_state_dict'])
 clip_model.eval()
 
 
@@ -149,9 +151,7 @@ print("Generating captions for images in:", image_path)
 print("=" * 60)
 
 for i, fname in enumerate(os.listdir(image_path), 1):
-    if not fname.lower().endswith(('.png', '.jpg', '.jpeg', '.avif')):
-        continue
-
+   
     full_path = os.path.join(image_path, fname)
     try:
         image = Image.open(full_path).convert("RGB")
