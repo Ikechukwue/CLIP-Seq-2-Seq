@@ -239,7 +239,7 @@ if __name__ == "__main__":
 
     df = df[df['caption'].str.contains("bear", case=False)] # only captions containing bear
 
-    dataset = CustomDataset(df, "/data/langer/LAION/laion/images", cleaned=False)
+    dataset = CustomDataset(df, "/data/langer/LAION/laion/images", cleaned=True, augment=False)
 
     # Extract the cleaned DataFrame
 #    cleaned_df = dataset.dataframe.copy()

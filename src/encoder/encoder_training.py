@@ -23,7 +23,7 @@ from sklearn.model_selection import train_test_split
 class EncoderTraining: 
     def __init__(self, name, batch_size=64, context_length=20, filter=True):
 
-        self.output_dir = f"/home/proj25gr4/proj25gr4/models/encoder/{name}"
+        self.output_dir = f"/home/proj25gr4/proj25gr4/models/{name}"
         self.model_path = os.path.join(self.output_dir, "best_encoder.pth")
         self.checkpoint_dir = os.path.join(self.output_dir, "checkpoints_encoder")
         os.makedirs(self.checkpoint_dir, exist_ok=True)
@@ -36,24 +36,24 @@ class EncoderTraining:
         self.batch_size = batch_size
         self.context_length = context_length
         self.filter = filter
-        self.load_datasets()
         
+
     def load_datasets(self):
         # Load and filter data
         image_dir = "/data/langer/LAION/laion/images"
-        df = pd.read_parquet("../data/cleaned_bear.parquet")
+        df = pd.read_parquet("/home/proj25gr4/proj25gr4/src/data/cleaned_bear.parquet")
         # Filter for bear-related captions and focus solely on bears. Not stuff like 'bearings' or 'bearish'
         if self.filter:
             df = df[df['caption'].str.contains(r"bears?\b", case=False, regex=True)]
         else:
             df = df[df['caption'].str.contains("bear", case=False)]
         # create small subset for testing TODO auskommentieren, wenn fertig!
-        #df = df.sample(n=2500, random_state=42)
-
+        df = df.sample(n=2500, random_state=42)
+        
         # Prepare dataset and dataloader
         df_train, df_temp = train_test_split(df, test_size=0.2, random_state=42)
         df_val, df_test = train_test_split(df_temp, test_size=0.5, random_state=42)
-
+        
         # Create Dataset instances
         self.dataset_train = CustomDataset(df_train, image_dir, cleaned=True, augment=False)
         self.dataset_val = CustomDataset(df_val, image_dir, cleaned=True, augment=False)
