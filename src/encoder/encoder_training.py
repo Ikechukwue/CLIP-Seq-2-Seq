@@ -23,7 +23,7 @@ from sklearn.model_selection import train_test_split
 class EncoderTraining: 
     def __init__(self, name, batch_size=64, context_length=20, filter=True):
 
-        self.output_dir = f"/home/proj25gr4/proj25gr4/models/{name}"
+        self.output_dir = f"/home/proj25gr4/proj25gr4/src/models/{name}"
         self.model_path = os.path.join(self.output_dir, "best_encoder.pth")
         self.checkpoint_dir = os.path.join(self.output_dir, "checkpoints_encoder")
         os.makedirs(self.checkpoint_dir, exist_ok=True)
@@ -102,9 +102,9 @@ class EncoderTraining:
         if self.dataset_train is None or self.dataset_val is None:
             raise ValueError("Datasets not loaded. Call load_datasets() first.")
         
-        dataloader_train = self.dataset_train
-        dataloader_val = self.dataset_val
-        dataloader_test = self.dataset_test
+        dataloader_val = self.dataloader_val
+        dataloader_test = self.dataloader_test
+        dataloader_train = self.dataloader_train
         batch_size = self.batch_size
         epochs = end_epoch
         context_length = self.context_length
@@ -129,14 +129,14 @@ class EncoderTraining:
         lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=2)
         
 
-        if os.path.exists(load_path):
-            print(f"Load Model, Optimizer and Scheduler from: {load_path}")
-            checkpoint = torch.load(load_path, map_location=device)
-            
-            model.load_state_dict(checkpoint)
-        #    optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-        #    lr_scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
-            
+        if os.path.exists(self.model_path):
+            print(f"Load Model, Optimizer, Early Stopping and Scheduler from: {self.model_path}")
+            checkpoint = torch.load(self.model_path, map_location=device)
+
+            model.load_state_dict(checkpoint['model_state_dict'])            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            lr_scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+            start_epoch = checkpoint['epoch']
+
             if 'early_stopper_state_dict' in checkpoint:
                 stopper = EarlyStopper.from_state_dict(checkpoint['early_stopper_state_dict'])
                 print("EarlyStopper state loaded.")
@@ -345,7 +345,8 @@ class EncoderTraining:
                     'model_state_dict': model.state_dict(),
                     'optimizer_state_dict': optimizer.state_dict(),
                     'scheduler_state_dict': lr_scheduler.state_dict(),
-                    'epoch': epoch + 1
+                    'epoch': epoch + 1,
+                    'early_stopper_state_dict': stopper.state_dict()
                 }, model_path)
                 writer.add_scalar("BestEpoch/Marker", 1.0, epoch)
                 print(f"New best encoder model with optimizer & scheduler saved at epoch {epoch+1}")
@@ -443,7 +444,7 @@ class EncoderTraining:
             {
                 'epochs': epochs,
                 'batch_size': dataloader_train.batch_size,
-                'dataset_size': len(dataset_train),
+                'dataset_size': len(self.dataset_train),
             },
             {
                 'training_loss': mean_loss,
