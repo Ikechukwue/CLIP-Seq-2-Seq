@@ -4,7 +4,7 @@ def main():
     
     # Initialize the encoder training with the specified parameters
     encoder = EncoderTraining(
-        name="training_enc_0802_no_augm_30epochs",
+        name="training_enc_0806_augm_60epochsVers2",
         batch_size=64,
         context_length=36,
         filter=True

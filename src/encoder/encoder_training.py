@@ -55,7 +55,7 @@ class EncoderTraining:
         df_val, df_test = train_test_split(df_temp, test_size=0.5, random_state=42)
         
         # Create Dataset instances
-        self.dataset_train = CustomDataset(df_train, image_dir, cleaned=True, augment=False)
+        self.dataset_train = CustomDataset(df_train, image_dir, cleaned=True, augment=True)
         self.dataset_val = CustomDataset(df_val, image_dir, cleaned=True, augment=False)
         self.dataset_test = CustomDataset(df_test, image_dir, cleaned=True, augment=False)
         
@@ -93,7 +93,7 @@ class EncoderTraining:
             return None
         return default_collate(batch)
 
-    def train(self, start_epoch=0, end_epoch=30, load_path=""):
+    def train(self, start_epoch=0, end_epoch=60, load_path=""):
         self.output_dir = self.output_dir 
         model_path = self.model_path
         checkpoint_dir = self.checkpoint_dir
@@ -133,7 +133,8 @@ class EncoderTraining:
             print(f"Load Model, Optimizer, Early Stopping and Scheduler from: {self.model_path}")
             checkpoint = torch.load(self.model_path, map_location=device)
 
-            model.load_state_dict(checkpoint['model_state_dict'])            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            model.load_state_dict(checkpoint['model_state_dict'])            
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
             lr_scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
             start_epoch = checkpoint['epoch']
 
