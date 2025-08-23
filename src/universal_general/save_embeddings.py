@@ -84,9 +84,9 @@ def save_embeddings(features, captions, output_path):
 
 def main():
 
-    
-    model_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_090725_token36_filt_augmData/best_encoder.pth"
-    output_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_090725_token36_filt_augmData/clip_embeddings.pth"
+    folder = "training_enc_0820_24h_64batch"
+    model_path = f"/home/proj25gr4/proj25gr4/src/models/{folder}/best_encoder.pth"
+    output_path = f"/home/proj25gr4/proj25gr4/src/models/{folder}/clip_embeddings.pth"
     parquet_path = "/home/proj25gr4/proj25gr4/src/data/cleaned_bear.parquet"
     image_dir = "/data/langer/LAION/laion/images"
     

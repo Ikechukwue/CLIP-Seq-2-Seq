@@ -19,10 +19,11 @@ from clip.model import CLIP
 from torch.utils.tensorboard.writer import SummaryWriter
 from datetime import datetime
 from sklearn.model_selection import train_test_split
+import time
 
 test = True # Set to True for trying new things out 
 if test is True:
-    output_dir = "/home/proj25gr4/proj25gr4/src/test/20_tokens_filter_0714"  
+    output_dir = "/home/proj25gr4/proj25gr4/src/models/training_enc_0820_24h_64batch"  
     model_path = os.path.join(output_dir, "best_encoder.pth")
     checkpoint_dir = os.path.join(output_dir, "checkpoints_encoder")
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -55,7 +56,7 @@ def custom_collate(batch):
     return default_collate(batch)
 
 batch_size = 64  # Adjust batch size as needed
-context_length = 20  # CLIP's context length
+context_length = 36  # CLIP's context length
 dataloader_train = DataLoader(
     dataset_train,
     batch_size=batch_size,
@@ -135,7 +136,8 @@ writer = SummaryWriter(log_dir=os.path.join(runs_dir, log_name))
 
 
 print("Start Training\n")
-epochs = 30
+epochs = 1000
+
 
 mean_loss = float('inf')
 mean_cosine_sim_epoch = 0.0
@@ -150,8 +152,15 @@ val_total_correct_t2i = 0
 val_total_correct_i2t_5 = 0
 val_total_correct_t2i_5 = 0
 val_total_samples = 0
-
+max_train_time = 60 * 60 * 24 # 24 hours in seconds
+start_time = time.time()
 for epoch in range(start_epoch, epochs):
+    elapsed = time.time() - start_time
+    if elapsed > max_train_time:
+        print("Reached 24 hours, stopping training.")
+        print(f"Epoch {epoch+1}/{epochs} - Elapsed time: {elapsed/3600:.2f} hours")
+        break
+    
     model.train()
     loss_sum = 0.0
     cosine_sim_sum = 0.0

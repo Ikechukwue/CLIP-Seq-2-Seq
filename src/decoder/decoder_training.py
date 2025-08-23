@@ -15,6 +15,7 @@ from sklearn.model_selection import train_test_split
 sys.path.append("/home/proj25gr4/proj25gr4/src")
 from universal_general.early_stopping import EarlyStopper
 from decoder.decoder_layer import DecoderLayer
+from decoder.label_smoothing import LabelSmoothingLoss
 from decoder.caption_decoder import CaptionDecoder
 from decoder.decoder_dataset import DecoderDataset, decoder_collate
 from torch.utils.tensorboard.writer import SummaryWriter
@@ -22,9 +23,9 @@ import evaluate
 from tqdm import tqdm
 
 
-
+folder = "training_enc_0820_24h_64batch"
 # Load data
-data_path = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/clip_embeddings.pth"
+data_path = f"/home/proj25gr4/proj25gr4/src/models/{folder}/clip_embeddings.pth"
 saved = torch.load(data_path)
 image_features = saved['image_features']
 captions = saved['captions']
@@ -36,8 +37,8 @@ captions = saved['captions']
 
 
 # paths
-CLIP_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/best_encoder.pth"
-DECODER_BEST_MODEL_PATH = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/decoder_model_best_mask.pth"
+CLIP_MODEL_PATH = f"/home/proj25gr4/proj25gr4/src/models/{folder}/best_encoder.pth"
+DECODER_BEST_MODEL_PATH = f"/home/proj25gr4/proj25gr4/src/models/{folder}/decoder_model_best_mask.pth"
 CHECKPOINT_DIR = "/home/proj25gr4/proj25gr4/src/models/decoder_checkpoints"
 
 # Load cleaned dataframe
@@ -49,7 +50,7 @@ context_length = 77
 vocab_size = 49408
 embedding_dim = 512
 num_epochs = 30
-batch_size = 128
+batch_size = 64
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 best_bleu = 0.0
 
@@ -110,17 +111,27 @@ try:
         transformer_heads=8,
         transformer_layers=12
     )
-    clip_checkpoint = torch.load(CLIP_MODEL_PATH)
-    clip_model.load_state_dict(clip_checkpoint)
-    
+    clip_checkpoint = torch.load(CLIP_MODEL_PATH, map_location="cpu")
+    clip_model.load_state_dict(clip_checkpoint, strict=False)
+    clip_model = clip_model.to(device)
+
     # Copy CLIP's token embeddings
+    token_embedding = token_embedding.to(device)
     with torch.no_grad():
-        token_embedding.weight.copy_(clip_model.token_embedding.weight).to(device)
-        #token_embedding.weight.data.copy_(clip_checkpoint['token_embedding.weight']).to(device)
-    print("Initialized token embeddings with CLIP weights")
+        if token_embedding.weight.shape == clip_model.token_embedding.weight.shape:
+            token_embedding.weight.copy_(clip_model.token_embedding.weight)
+            print("Initialized token embeddings with CLIP weights")
+        else:
+            print("Shape mismatch:",
+                  token_embedding.weight.shape,
+                  "vs",
+                  clip_model.token_embedding.weight.shape)
+            print("Using random init for token embeddings")
+
 except Exception as e:
     print("Could not load CLIP weights, using random initialization")
     print(e)
+
 
 
 output_projection = nn.Linear(embedding_dim, vocab_size).to(device)
@@ -147,8 +158,8 @@ if clip_model is not None:
 else:
     print("CLIP model not loaded, using random initialization for output projection")
 
-# Optimizer and Loss
-loss_fn = nn.CrossEntropyLoss(ignore_index=0)
+# Optimizer and Label Smoothing Loss
+loss_fn = LabelSmoothingLoss(num_classes=vocab_size, smoothing=0.1, ignore_index=0)
 optimizer = torch.optim.AdamW(
     list(decoder.parameters()) +
     list(token_embedding.parameters()) +
@@ -463,7 +474,7 @@ def save_checkpoint(decoder, token_embedding, output_projection, epoch, loss, be
     }, os.path.join(checkpoint_dir, f"checkpoint_epoch_{epoch}.pth"))
 
 def save_final_model(decoder, token_embedding, output_projection, suffix="final_mask", bleu_score_to_save=None):
-    model_save_dir = "/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt"
+    model_save_dir = f"/home/proj25gr4/proj25gr4/src/models/{folder}"
     os.makedirs(model_save_dir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"decoder_model_{suffix}.pth"
@@ -652,7 +663,7 @@ if __name__ == "__main__":
     ###
     output = False
     if output is True:
-        checkpoint = torch.load("/home/proj25gr4/proj25gr4/src/models/training_enc_100725_token36_filt/decoder_model_final.pth", map_location='cpu')
+        checkpoint = torch.load(f"/home/proj25gr4/proj25gr4/src/models/{folder}/decoder_model_final.pth", map_location='cpu')
 
         decoder.load_state_dict(checkpoint['decoder_state_dict'])
         token_embedding.load_state_dict(checkpoint['token_embedding_state_dict'])
