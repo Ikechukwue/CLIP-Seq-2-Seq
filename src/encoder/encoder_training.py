@@ -49,6 +49,7 @@ dataset_train = CustomDataset(df_train, "/data/langer/LAION/laion/images", clean
 dataset_val = CustomDataset(df_val, "/data/langer/LAION/laion/images", cleaned=True, augment=False)
 dataset_test = CustomDataset(df_test, "/data/langer/LAION/laion/images", cleaned=True, augment=False)
 
+# Drop failing samples, not whole batch
 def custom_collate(batch):
     batch = [item for item in batch if item is not None]
     if len(batch) == 0:
@@ -179,7 +180,7 @@ for epoch in range(start_epoch, epochs):
         images = images.to(device)
         tokens = tokens.to(device)
         # to cut out unneccesary information in the captions
-        tokens = tokens[:, :context_length]  # keep only first 77 tokens per caption
+        tokens = tokens[:, :context_length]  # keep only first {context_length} tokens per caption
 
         # Feature extraction
         image_features = model.encode_image(images)
@@ -341,7 +342,7 @@ for epoch in range(start_epoch, epochs):
 
 
 
-        # early stopping?
+        # Early Stopping
     if stopper.early_stop:
         print(f"Early stopping triggered at epoch {epoch+1}")
         break

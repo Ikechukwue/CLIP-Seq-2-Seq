@@ -18,7 +18,7 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 saved = torch.load(CAPTIONS_PATH)
 captions = saved['captions']  # Liste von Strings oder Sample-IDs
 
-# Falls captions Sample-IDs sind, hole echte Texte aus DataFrame
+# if the captions are sample_IDS, get real ones from the dataFrame
 if not isinstance(captions[0], str):
     df = pd.read_parquet("/home/proj25gr4/proj25gr4/src/data/cleaned_bear.parquet")
     lookup_table = {row['sample_id']: row['caption'] for _, row in df.iterrows()}

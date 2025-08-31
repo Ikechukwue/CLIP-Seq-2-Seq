@@ -1,5 +1,7 @@
 import torch
 
+# script to inspect the model and check if it has been saved correctly
+
 # Path to your decoder model checkpoint
 checkpoint_path = "/home/proj25gr4/proj25gr4/src/models/checkpoints/checkpoint_epoch_30.pth"
 

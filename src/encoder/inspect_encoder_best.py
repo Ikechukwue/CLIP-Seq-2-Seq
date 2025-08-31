@@ -1,5 +1,7 @@
 import torch
 
+# script to inspect the model and check if it has been saved correctly
+
 # Load the checkpoint file
 checkpoint_path = "/home/proj25gr4/proj25gr4/models/best.pth"
 checkpoint = torch.load(checkpoint_path, map_location="cpu")

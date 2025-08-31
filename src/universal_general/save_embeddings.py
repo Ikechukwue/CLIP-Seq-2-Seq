@@ -10,7 +10,7 @@ warnings.filterwarnings("ignore", message="Palette images with Transparency expr
 from dataset import CustomDataset
 from clip.model import CLIP
 
-
+# remove None Samples
 def custom_collate(batch):
     batch = [item for item in batch if item is not None]
     return default_collate(batch) if batch else None
@@ -36,7 +36,6 @@ def load_model(model_path, device):
     model.eval()
     return model
 
-
 def create_dataloader(parquet_path, image_dir):
     df = pd.read_parquet(parquet_path)
     df = df[df['caption'].str.contains(r"bears?\b", case=False, regex=True)]
@@ -51,7 +50,7 @@ def create_dataloader(parquet_path, image_dir):
         collate_fn=custom_collate
     )
 
-
+# Generate image and caption embeddings
 def generate_embeddings(model, dataloader, device):
     all_features = []
     all_captions = []
@@ -71,7 +70,7 @@ def generate_embeddings(model, dataloader, device):
 
     return torch.cat(all_features), all_captions
 
-
+# save embeddings and captions
 def save_embeddings(features, captions, output_path):
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     torch.save({

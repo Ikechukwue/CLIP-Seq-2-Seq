@@ -55,6 +55,7 @@ class DecoderDataset(Dataset):
             print(f"Error processing item {idx}: {e}")
             return None
 
+# filter out None values
 def decoder_collate(batch):
     batch = [item for item in batch if item is not None]
     if len(batch) == 0:

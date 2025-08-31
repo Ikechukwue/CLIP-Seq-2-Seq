@@ -218,8 +218,8 @@ class CustomDataset(Dataset):
             median_len = data[n // 2]
         else:        
             median_len = (data[(n // 2) - 1] + data[n // 2]) / 2
-        
-        recommended_len = int(np.percentile(data, percentile)) # Ziel: 90 % der tokens komplett abbilden
+
+        recommended_len = int(np.percentile(data, percentile)) # goal: use 90 % of the tokens
 
         max_len = max(data)
 
